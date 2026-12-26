@@ -58,7 +58,10 @@ def show(url):
 
 
 def ask(prompt):
-    return getpass.getpass(f"{prompt} (hidden, Enter skips): ").strip()
+    print("Paste it once and press Enter. Nothing shows while you paste. Enter alone skips this step.")
+    key = getpass.getpass(f"{prompt}: ").strip()
+    print(f"Got {len(key)} characters." if key else "Skipped.")
+    return key
 
 
 def call(url, headers, body=None):
