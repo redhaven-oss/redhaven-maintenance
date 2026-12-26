@@ -1,0 +1,31 @@
+#!/usr/bin/env bash
+# Writes the shared files into a repository: `scripts/sync sourcery path/to/sourcery`. A repository
+# gets each file of `shared/` that it doesn't own in `repos.json`, with its own name filled in:
+#   {{name}} secret-loader   {{snake}} secret_loader   {{SNAKE}} SECRET_LOADER
+# `.github/shared.sha256` lists the files and their checksums. `scripts/shared-files` checks them.
+set -euo pipefail
+. "$(dirname "$0")/lib"
+
+name=${1:?name the repository}
+into=${2:?name its folder}
+sums=$into/.github/shared.sha256
+snake=${name//-/_}
+
+[ "$(kind_of "$name")" = rust ] || fail "$name isn't a Rust repository, so it has no shared files."
+before=$(awk '{ print $2 }' "$sums" 2>/dev/null || true)
+
+owned=$(owned_by "$name")
+files=$(cd "$root/shared" && find . -type f | sed 's|^\./||' | sort | grep -vxF "$owned")
+while read -r file; do
+  mkdir -p "$into/$(dirname "$file")"
+  cp -p "$root/shared/$file" "$into/$file"
+  sed -i "s/{{name}}/$name/g; s/{{snake}}/$snake/g; s/{{SNAKE}}/${snake^^}/g" "$into/$file"
+done <<<"$files"
+
+# A file that was shared, and is neither shared nor owned now, goes.
+while read -r file; do
+  [ -z "$file" ] || grep -qxF "$file" <<<"$files"$'\n'"$owned" || rm -f "${into:?}/$file"
+done <<<"$before"
+
+(cd "$into" && xargs -d '\n' sha256sum <<<"$files") >"$sums.new"
+mv "$sums.new" "$sums"

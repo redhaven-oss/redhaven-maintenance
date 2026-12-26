@@ -1,0 +1,90 @@
+#!/usr/bin/env bash
+# Changes the settings of a repository on GitHub, with the maintainer's own login:
+#   scripts/setup-repo sourcery
+# It makes the two branch rules, turns on the security alerts, the secret scanning and auto-merge, and
+# makes the environment `release`, which only main can use. It is safe to run again. No workflow runs
+# it, and it reads no key.
+set -euo pipefail
+. "$(dirname "$0")/lib"
+
+name=${1:?name the repository}
+[ -z "${GITHUB_ACTIONS:-}" ] || fail "The maintainer runs this script, not a workflow."
+if [ "$name" = "$home" ]; then kind=home; else kind=$(kind_of "$name"); fi
+repo=repos/$owner/$name
+
+# Makes the ruleset on standard input, or replaces the one with its name.
+ruleset() {
+  local body id
+  body=$(cat)
+  id=$(gh api "$repo/rulesets" --jq ".[] | select(.name == $(jq .name <<<"$body")) | .id")
+  if [ -n "$id" ]; then
+    gh api -X PUT "$repo/rulesets/$id" --input - <<<"$body" >/dev/null
+  else
+    gh api -X POST "$repo/rulesets" --input - <<<"$body" >/dev/null
+  fi
+  echo "The branch rule $(jq -r .name <<<"$body") is set."
+}
+
+case $kind in
+  rust) checks='["passed", "age"]' ;;
+  *) checks='["passed"]' ;;
+esac
+
+# Nobody can bypass the checks. 15368 is GitHub Actions, so no other app can report them.
+jq -n --argjson checks "$checks" '{
+  name: "Checks", target: "branch", enforcement: "active", bypass_actors: [],
+  conditions: {ref_name: {include: ["~DEFAULT_BRANCH"], exclude: []}},
+  rules: [
+    {type: "deletion"},
+    {type: "non_fast_forward"},
+    {type: "pull_request", parameters: {
+      required_approving_review_count: 0, require_code_owner_review: false,
+      dismiss_stale_reviews_on_push: true, require_last_push_approval: false,
+      required_review_thread_resolution: true}},
+    {type: "required_status_checks", parameters: {
+      strict_required_status_checks_policy: false,
+      required_status_checks: ($checks | map({context: ., integration_id: 15368}))}}
+  ]}' | ruleset
+
+# The owner of a changed file approves. An admin can merge a pull request of their own without it.
+jq -n '{
+  name: "Owner", target: "branch", enforcement: "active",
+  bypass_actors: [{actor_id: 5, actor_type: "RepositoryRole", bypass_mode: "pull_request"}],
+  conditions: {ref_name: {include: ["~DEFAULT_BRANCH"], exclude: []}},
+  rules: [{type: "pull_request", parameters: {
+    required_approving_review_count: 0, require_code_owner_review: true,
+    dismiss_stale_reviews_on_push: true, require_last_push_approval: false,
+    required_review_thread_resolution: false}}]}' | ruleset
+
+while IFS=$'\t' read -r id old; do
+  [ -n "$id" ] || continue
+  echo "The branch rule \"$old\" was here before. It can stop a merge that the two above allow."
+  read -r -p "Turn it off? It isn't deleted. [y/N] " answer </dev/tty
+  if [ "$answer" = y ]; then
+    gh api "$repo/rulesets/$id" --jq '{name, target, conditions, rules, bypass_actors, enforcement: "disabled"}' |
+      gh api -X PUT "$repo/rulesets/$id" --input - >/dev/null
+  fi
+done < <(gh api "$repo/rulesets" --jq '.[] | select(.target == "branch" and .enforcement == "active" and .name != "Checks" and .name != "Owner") | [.id, .name] | @tsv')
+
+gh api -X PUT "$repo/vulnerability-alerts"
+gh api -X PATCH "$repo" --input - >/dev/null <<'JSON'
+{"allow_auto_merge": true, "delete_branch_on_merge": true, "security_and_analysis": {
+  "secret_scanning": {"status": "enabled"}, "secret_scanning_push_protection": {"status": "enabled"}}}
+JSON
+echo "The security alerts, the secret scanning and auto-merge are on."
+
+# An environment that only main can use.
+environment() {
+  gh api -X PUT "$repo/environments/$1" --input - >/dev/null \
+    <<<'{"deployment_branch_policy": {"protected_branches": false, "custom_branch_policies": true}}'
+  grep -qx main <<<"$(gh api "$repo/environments/$1/deployment-branch-policies" --jq '.branch_policies[].name')" ||
+    gh api -X POST "$repo/environments/$1/deployment-branch-policies" -f name=main >/dev/null
+  echo "The environment $1 is set. Only main can use it."
+}
+case $kind in
+  rust) environment release ;;
+  home)
+    environment bot
+    environment model
+    ;;
+esac

@@ -1,0 +1,70 @@
+#!/usr/bin/env bash
+# Runs `scripts/upgrade` for the plan of `scripts/plan`, in the order of the graph:
+#   scripts/build plan.json work out               each item, and records what a person must know
+#   scripts/build plan.json work out sourcery      one item again, with the earlier ones untested
+#   scripts/build plan.json work out sourcery p    the same, with the patch `p` of the model
+# The second and third form read the results of the first in `out`. With `PREPARE=1`, they test nothing.
+# Needs no token, and gets none: this runs the code of each dependency.
+set -euo pipefail
+. "$(dirname "$0")/lib"
+
+plan=${1:?name the file of the plan}
+work=${2:?name the folder of the checkouts}
+out=${3:?name the folder of the results}
+only=${4:-}
+patch=${5:-}
+mkdir -p "$work" "$out"
+
+if [ "$(jq -r .mode "$plan")" = canary ]; then
+  export CANARY=$work/framework
+  git clone --quiet --depth 1 --branch "$(jq -r .framework.branch "$config")" \
+    "https://github.com/$(jq -r .framework.repository "$config")" "$CANARY"
+fi
+
+# The end of a build, as a block that its own text can't close.
+quoted() { printf '~~~~text\n%s\n~~~~' "$(tail -c 6000 <<<"${1//~~~~/~~~}")"; }
+
+while read -r item; do
+  name=$(jq -r .repo <<<"$item")
+  version=$(jq -r .version <<<"$item")
+  echo "$item" >"$work/item.json"
+  if [ -n "$only" ] && [ "$name" != "$only" ]; then
+    if [ "$(jq -r .status "$out/$name.json")" = passed ]; then
+      PREPARE=1 "$root/scripts/upgrade" "$work/item.json" "$work" "$out"
+    fi
+    continue
+  fi
+  if [ -n "$only" ]; then
+    "$root/scripts/upgrade" "$work/item.json" "$work" "$out" ${patch:+"$patch"}
+    exit
+  fi
+  if [ "$(jq -r .tested <<<"$item")" = true ]; then
+    PREPARE=1 "$root/scripts/upgrade" "$work/item.json" "$work" "$out"
+    continue
+  fi
+  "$root/scripts/upgrade" "$work/item.json" "$work" "$out"
+  # The later repositories need the source, and the machine has no room for each build.
+  git -C "$work/$name/src" clean -ffdXq
+
+  status=$(jq -r .status "$out/$name.json")
+  detail=$(jq -r .detail "$out/$name.json")
+  what="$(jq -r 'if .kind == "rust" then "Rust" else "laravel-rust" end' <<<"$item") $version"
+  if [ "$(jq -r .kind <<<"$item")" = canary ]; then
+    if [ "$status" != passed ]; then finding record "canary:$name" "$name fails on the framework's next version" "$status: ${detail:0:400}"; fi
+    continue
+  fi
+  case $status in
+    outside) finding waiting "wait:$name@$version" "$name waits for another crate before $what" "$(quoted "$detail")" ;;
+    blocked) finding issue "blocked:$name@$version" "$name can't move to $what by itself" "$(quoted "$detail")" ;;
+    ours)
+      if [ "$(jq .tries <<<"$item")" -ge 2 ]; then
+        finding issue "gave-up:$name@$version" "$name fails on $what, and two tries of the model didn't fix it" \
+          "This is how it fails now. The patches of the tries are in the runs of the workflow Daily, as \`model-$name\`."$'\n\n'"$(quoted "$detail")"
+      else
+        finding record "model:$name@$version" "$name fails on $what, and the model tries to fix it" ""
+      fi
+      ;;
+  esac
+done < <(jq -c '.items[]' "$plan")
+
+if [ "$(jq -r .mode "$plan")" = canary ]; then finding branch branch "$(jq -r .branch "$plan")"; fi

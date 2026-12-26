@@ -1,0 +1,73 @@
+#!/usr/bin/env bash
+# Checks a patch of the model before a pull request gets it: `scripts/patch-check sourcery model.diff`,
+# with the clone at the commit that the patch changes. It names each rule that the patch breaks. It
+# never changes the patch. The rules come from this repository and from the clone's main, so a patch
+# can't change them.
+set -euo pipefail
+. "$(dirname "$0")/lib"
+
+into=${1:?name the clone}
+patch=$(realpath "${2:?name the patch}")
+main=${MAIN:-origin/main}
+broken=0
+
+breaks() {
+  broken=$((broken + 1))
+  echo "- $*"
+}
+
+after=$(mktemp -d)
+trap 'git -C "$into" worktree remove --force "$after/tree"; rm -rf "$after"' EXIT
+git -C "$into" worktree add --quiet --detach "$after/tree" HEAD
+if ! git -C "$after/tree" apply --index "$patch"; then
+  breaks "It doesn't apply."
+  exit 1
+fi
+[ -s "$patch" ] || breaks "It is empty."
+
+rules=$(git -C "$into" show "$main:.github/CODEOWNERS" | grep -oE '^/[^ ]+' | sed 's|^/||' || true)
+while read -r mode file; do
+  case "$file" in
+    *.rs | *.md) ;;
+    *) breaks "It changes $file. The model may change only Rust and Markdown files." ;;
+  esac
+  case "$mode" in
+    000000 | 100644 | 100755) ;;
+    *) breaks "It makes $file a link or a submodule." ;;
+  esac
+  while read -r rule; do
+    case "$rule" in
+      '') ;;
+      */) [[ "$file" != "$rule"* ]] || breaks "It changes $file, which holds rules." ;;
+      *) [ "$file" != "$rule" ] || breaks "It changes $file, which holds rules." ;;
+    esac
+  done <<<"$rules"
+done < <(git -C "$after/tree" diff --cached --no-renames --raw HEAD | sed -E 's/^:[0-9]+ ([0-9]+) [^\t]*\t/\1 /')
+
+# The attributes of each Rust file that silence a check, one on each line. An attribute can span lines,
+# and can stand inside another, as in `cfg_attr(test, allow(...))`.
+silenced() {
+  git -C "$1" ls-files -z '*.rs' | (cd "$1" && xargs -0 -r perl -0777 -ne '
+    while (/#!?\s*(\[(?:[^\[\]]++|(?1))*\])/g) {
+      my $attribute = $1 =~ s/\s+//gr;
+      next if $attribute eq "[cfg(test)]";
+      print "$attribute\n" if $attribute =~ /\b(allow|expect|ignore|skip|cfg|cfg_attr|should_panic|coverage)\b/;
+    }' | sort)
+}
+new=$(comm -13 <(silenced "$into") <(silenced "$after/tree"))
+[ -z "$new" ] || breaks "It adds attributes that can silence a check: $(paste -sd ' ' <<<"$new")"
+
+# The name of each test: the function after an attribute whose path ends in `test`, outside a comment.
+tests() {
+  git -C "$1" ls-files -z '*.rs' | (cd "$1" && xargs -0 -r perl -0777 -ne '
+    s{^\s*//[^\n]*}{}gm;
+    s{/\*.*?\*/}{}gs;
+    while (/#\s*\[\s*(?:\w+\s*::\s*)*test\b[^\]]*\]\s*(?:#\s*(\[(?:[^\[\]]++|(?1))*\])\s*)*(?:pub(?:\([^)]*\))?\s+)?(?:async\s+)?fn\s+(\w+)/g) {
+      print "$2\n";
+    }' | sort)
+}
+gone=$(comm -23 <(tests "$into") <(tests "$after/tree"))
+[ -z "$gone" ] || breaks "These tests disappear: $(paste -sd ' ' <<<"$gone")"
+
+if [ "$broken" -eq 0 ]; then echo "The patch breaks no rule."; fi
+[ "$broken" -eq 0 ]

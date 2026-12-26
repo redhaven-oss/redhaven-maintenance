@@ -1,0 +1,44 @@
+#!/usr/bin/env bash
+# Runs scripts/check before the agent stops, when the code changed since the last pass. On a
+# failure, the agent gets the output and goes on.
+set -uo pipefail
+
+input=$(cat)
+if [ "$(jq -r '.stop_hook_active // false' <<<"$input")" = true ]; then
+  exit 0
+fi
+cd "${CLAUDE_PROJECT_DIR:-.}" || exit 0
+# A target folder that other checkouts share holds their test binaries and their SQLite files. Cargo
+# can run another checkout's binary, and two runs delete each other's files.
+export CARGO_TARGET_DIR="$PWD/target"
+
+# Each folder of code in any of the repositories that share this file. Git passes over the others.
+paths=(src crates contract adapters rules tests database build.rs with-tenantry prototypes examples
+  compile-errors test-sftp Cargo.toml clippy.toml rust-toolchain.toml scripts)
+if grep -rqsF --exclude-dir=target 'changed by cargo-mutants' src crates contract/src adapters; then
+  # cargo-mutants is testing a mutant in place, and puts the code back after it.
+  exit 0
+fi
+
+changed=$(git status --porcelain -- "${paths[@]}")
+state=$({ git rev-parse HEAD; git diff HEAD -- "${paths[@]}"; git status --porcelain -- "${paths[@]}"; } | sha256sum)
+stamp="$(git rev-parse --git-dir)/{{name}}-checked"
+last=$(cat "$stamp" 2>/dev/null || true)
+
+if [ "$state" = "$last" ]; then
+  exit 0
+fi
+if [ -z "$changed" ] && [ -z "$last" ]; then
+  # A clean tree that this hook hasn't seen: CI checked it.
+  echo "$state" >"$stamp"
+  exit 0
+fi
+
+if output=$(scripts/check 2>&1); then
+  echo "$state" >"$stamp"
+  exit 0
+fi
+jq -n --arg tail "$(tail -n 80 <<<"$output")" '{
+  decision: "block",
+  reason: ("scripts/check failed. Fix the cause that each message names, then finish.\n\n" + $tail)
+}'

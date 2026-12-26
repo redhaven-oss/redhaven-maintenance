@@ -1,0 +1,45 @@
+#!/usr/bin/env python3
+"""Prints each used version that a report names: `scripts/match-versions reports used`.
+
+`reports` has lines `ecosystem<tab>name<tab>range<tab>id`, with a range of GitHub's advisories such as
+`>= 1.0, < 1.2`. `used` has lines `ecosystem name version`. Without a version, the name is enough."""
+
+import re
+import sys
+
+
+def number(version):
+    match = re.match(r"v?(\d+)(?:\.(\d+))?(?:\.(\d+))?(?:-([\w.-]+))?", version)
+    if not match:
+        return None
+    major, minor, patch, pre = match.groups()
+    return int(major), int(minor or 0), int(patch or 0), pre is None, pre or ""
+
+
+def named(version, limits):
+    have = number(version)
+    if have is None:
+        return True
+    for limit in filter(None, (part.strip() for part in limits.split(","))):
+        sign, want = re.match(r"(<=|>=|<|>|=)?\s*(.*)", limit).groups()
+        want = number(want)
+        if want is None:
+            continue
+        if not {"<": have < want, "<=": have <= want, ">": have > want, ">=": have >= want}.get(sign, have == want):
+            return False
+    return True
+
+
+reports = {}
+for line in open(sys.argv[1]):
+    ecosystem, name, limits, report = line.rstrip("\n").split("\t")
+    # A crate's `-` and `_` are one name on crates.io, and GitHub ignores the case of an Action.
+    reports.setdefault((ecosystem, name.lower().replace("_", "-")), []).append((limits, report))
+for line in open(sys.argv[2]):
+    ecosystem, name, version = (line.split() + [""])[:3]
+    key = name.lower().replace("_", "-")
+    if ecosystem == "actions":
+        key = "/".join(key.split("/")[:2])
+    for limits, report in reports.get((ecosystem, key), []):
+        if named(version, limits):
+            print(report, ecosystem, name, version or "-")

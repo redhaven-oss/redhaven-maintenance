@@ -1,0 +1,192 @@
+#!/usr/bin/env bash
+# Looks for what needs the maintainer, in the clones in `$1`, and records it with `finding`. Needs a
+# `GH_TOKEN` that can read the repositories, their workflow runs and their security alerts.
+#
+# This repository and its logs are public. So a sign of a stolen key or of malicious code is recorded
+# only as the number of a runbook of `docs/runbooks.md`. Run on the maintainer's own computer, the
+# script prints what it found:
+#   scripts/clone /tmp/clones && FINDINGS=/dev/null scripts/watch /tmp/clones
+# `handled` in `repos.json` names what the maintainer has dealt with, so that no run reports it again.
+set -euo pipefail
+. "$(dirname "$0")/lib"
+
+clones=$(realpath "${1:?name the folder of the clones}")
+now=$(date +%s)
+day=86400
+temp=$(mktemp -d)
+trap 'rm -rf "$temp"' EXIT
+
+handled() { jq -e --arg name "$1" '.handled | index($name)' "$config" >/dev/null; }
+urgent() {
+  if handled "$2"; then return; fi
+  finding urgent "runbook-$1" "Urgent: follow runbook $1" "See [runbook $1](https://github.com/$owner/$home/blob/main/docs/runbooks.md)."
+  if [ -z "${GITHUB_ACTIONS:-}" ]; then echo "Runbook $1: $2. $3"; fi
+}
+
+# Runbook 1: crates.io has a version of ours that no tag matches, so someone else may have published
+# it. The opposite is a release that failed. A release takes some minutes, so two hours pass first.
+releases() {
+  local name=$1 into=$clones/$1 crate version path tag changed published
+  while IFS=$'\t' read -r crate version path; do
+    path=${path#"$into"}
+    path=${path%Cargo.toml}
+    path=${path#/}
+    versions_of "$crate" >"$temp/versions"
+    while IFS=$'\t' read -r published at; do
+      if [ $((now - at)) -lt 7200 ]; then continue; fi
+      # A crate of a folder can have versions of its own, and tags with the folder's name.
+      for tag in "v$published" "$(basename "${path:-.}")-v$published"; do
+        if git -C "$into" rev-parse --quiet --verify "refs/tags/$tag" >/dev/null; then continue 2; fi
+      done
+      urgent 1 "$crate@$published" "crates.io has it, and $name has no tag for it."
+    done < <(jq -r '[.vers, (.pubtime // "1970-01-01T00:00:00Z" | fromdate)] | @tsv' "$temp/versions")
+
+    changed=$(git -C "$into" log -1 --format=%ct -- Cargo.toml "${path}Cargo.toml")
+    if [ $((now - changed)) -gt 7200 ] && ! jq -e --arg version "$version" 'select(.vers == $version)' "$temp/versions" >/dev/null; then
+      finding issue "unreleased:$crate@$version" "$crate $version isn't on crates.io" \
+        "The main branch of $name has this version, so its release failed or never ran. Run its workflow Release again: it publishes only what is missing."
+    fi
+  done < <(cargo metadata --no-deps --format-version 1 --manifest-path "$into/Cargo.toml" |
+    jq -r '.packages[] | select(.publish != []) | [.name, .version, .manifest_path] | @tsv')
+}
+
+# Runbook 2: GitHub found a key in a repository. The alert is open until the maintainer closes it.
+keys() {
+  local open
+  # `scripts/joined` reports a repository whose alerts are off.
+  open=$(gh api "repos/$owner/$1/secret-scanning/alerts?state=open" --jq length 2>/dev/null) || return 0
+  if [ "$open" -gt 0 ]; then
+    urgent 2 "$1" "See https://github.com/$owner/$1/security/secret-scanning."
+  fi
+}
+
+# Every version of a crate or an Action that a job of a repository could use in the last 90 days, on
+# any branch: `rust name version` or `actions name version`.
+used() {
+  local into=$clones/$1 commit file
+  git -C "$into" log --all --since=90.days --format=%H -- '*Cargo.lock' | while read -r commit; do
+    git -C "$into" ls-tree -r --name-only "$commit" | grep -E '(^|/)Cargo\.lock$' | while read -r file; do
+      git -C "$into" show "$commit:$file"
+    done
+  done | awk -F'"' '/^name = /{name=$2} /^version = /{version=$2} /^source = "registry/{print "rust", name, version}' | sort -u
+  { git -C "$into" log --all --since=90.days -p --format= -- .github templates; git -C "$into" grep -h 'uses:' HEAD -- .github templates || true; } |
+    sed -nE 's/^[+-]? *-? *uses: *([^ @]+)@([^ ]+)( # *([^ ]+))?.*/actions \1 \4 \2/p' | awk '{print $1, $2, $3}' | sort -u
+}
+
+# Runbook 3: a crate or an Action that a job of ours used is reported as malicious.
+malicious() {
+  local ecosystem page
+  for ecosystem in rust actions; do
+    for ((page = 1; ; page++)); do
+      gh api "advisories?type=malware&ecosystem=$ecosystem&per_page=100&page=$page" >"$temp/page"
+      jq -r --arg ecosystem "$ecosystem" '.[] | select(.withdrawn_at == null) | .ghsa_id as $id | .vulnerabilities[]
+        | [$ecosystem, .package.name, .vulnerable_version_range // "", $id] | @tsv' "$temp/page" >>"$temp/malware"
+      if [ "$(jq length "$temp/page")" -lt 100 ]; then break; fi
+    done
+  done
+  local name
+  for name in $(jq -r '.repos[].name' "$config"); do used "$name"; done | sort -u >"$temp/used"
+  "$root/scripts/match-versions" "$temp/malware" "$temp/used" | while read -r id kind name version; do
+    urgent 3 "$id" "It names $name $version ($kind), which a job of ours could use."
+  done
+}
+
+# Crates with a known fault. A fix that fits comes with Renovate, so only what stays after an update
+# counts, and only in what users get.
+faults() {
+  local name=$1 lock at="$temp/audit/$1" shipped
+  mkdir -p "$at"
+  git -C "$clones/$name" archive HEAD | tar -x -C "$at"
+  while read -r lock; do
+    local manifest
+    manifest=$at/$(dirname "$lock")/Cargo.toml
+    cargo update --quiet --manifest-path "$manifest" || continue
+    shipped=$(cargo metadata --no-deps --format-version 1 --manifest-path "$manifest" |
+      jq -r '.packages[] | select(.publish != []) | .name' | while read -r crate; do
+      cargo tree --quiet --manifest-path "$manifest" --package "$crate" --all-features --edges normal,build --target all --prefix none --format '{p}'
+    done | awk '{print $1 "@" substr($2, 2)}' | sort -u)
+    cargo audit --json --file "$at/$lock" >"$temp/report" 2>"$temp/error" || [ -s "$temp/report" ] || fail "cargo audit failed: $(cat "$temp/error")"
+    jq -r '(.vulnerabilities.list[] | ["fault", .]), (.warnings[][] | select(.advisory != null) | ["notice", .])
+      | .[0] as $level | .[1] | [$level, .advisory.id, .package.name + "@" + .package.version, .advisory.title] | @tsv' "$temp/report" |
+      while IFS=$'\t' read -r level id package title; do
+        if handled "$id"; then continue; fi
+        if [ "$level" = fault ] && [[ ${title,,} =~ malicious|malware ]]; then
+          urgent 3 "$id" "It names $package, in $lock of $name."
+        elif [ "$level" = fault ] && grep -qxF "$package" <<<"$shipped"; then
+          finding issue "fault:$name:$id" "$name ships $package, which has a known fault" \
+            "[$id](https://rustsec.org/advisories/$id): $title"$'\n\n'"No version with a fix fits the requirements of $name."
+        else
+          finding record "notice:$name:$id" "$name: $package" "[$id](https://rustsec.org/advisories/$id): $title"
+        fi
+      done
+  done < <(git -C "$clones/$name" ls-files '*Cargo.lock')
+}
+
+# A scheduled workflow that GitHub turned off, that is late, or whose last run failed.
+schedules() {
+  local name=$1 into=$clones/$1 file cron state days run
+  for file in $(git -C "$into" grep -lE '^ +schedule:' -- .github/workflows || true); do
+    cron=$(sed -nE 's/^ +- cron: "(.*)"$/\1/p' "$into/$file" | sed -n 1p)
+    case $cron in
+      *' * * *') days=2 ;;
+      *' * *') days=33 ;;
+      *) days=9 ;;
+    esac
+    state=$(gh api "repos/$owner/$name/actions/workflows/$(basename "$file")" --jq .state)
+    if [ "$state" != active ]; then
+      finding issue "schedule:$name:$file" "$name: $(basename "$file") is turned off" "GitHub does this after 60 days without a commit. Turn it on again at https://github.com/$owner/$name/actions/workflows/$(basename "$file")."
+      continue
+    fi
+    run=$(gh api "repos/$owner/$name/actions/workflows/$(basename "$file")/runs?event=schedule&per_page=1" \
+      --jq '.workflow_runs[0] // {} | [(.created_at // "1970-01-01T00:00:00Z" | fromdate), .conclusion // "none", .html_url // ""] | @tsv')
+    IFS=$'\t' read -r at conclusion url <<<"$run"
+    # A new workflow has had no time to run.
+    if [ "$(git -C "$into" log --diff-filter=A --format=%ct -- "$file" | tail -n 1)" -gt $((now - days * day)) ]; then continue; fi
+    if [ $((now - at)) -gt $((days * day)) ]; then
+      finding issue "schedule:$name:$file" "$name: $(basename "$file") is late" "It ran last more than $days days ago, and its schedule is \`$cron\`."
+    elif [ "$conclusion" = failure ]; then
+      finding issue "run:$name:$file" "$name: the scheduled $(basename "$file") failed" "$url"
+    fi
+  done
+}
+
+# Renovate opens pull requests nearly each week. None for 30 days means that it stopped.
+renovate() {
+  local since name last newest=0
+  since=$(git -C "$root" log --diff-filter=A --format=%ct -- default.json | tail -n 1)
+  if [ "${since:-$now}" -gt $((now - 30 * day)) ]; then return; fi
+  for name in $(jq -r '.repos[].name' "$config"); do
+    last=$(gh api "repos/$owner/$name/issues?creator=renovate%5Bbot%5D&state=all&per_page=1" --jq '.[0].created_at // "1970-01-01T00:00:00Z" | fromdate')
+    if [ "$last" -gt "$newest" ]; then newest=$last; fi
+  done
+  if [ $((now - newest)) -gt $((30 * day)) ]; then
+    finding issue renovate "Renovate opened no pull request for 30 days" "Look at https://developer.mend.io for its log. If Mend ended the free plan, run Renovate in a workflow here, with the same rules."
+  fi
+}
+
+# Changes of evidence-kit that no release has. Its README installs from main, but its package doesn't.
+unreleased() {
+  local name=$1 into=$clones/$1 tag oldest
+  tag=$(git -C "$into" describe --tags --abbrev=0)
+  oldest=$(git -C "$into" log --first-parent --format=%ct "$tag..HEAD" | tail -n 1)
+  if [ -n "$oldest" ] && [ "$oldest" -lt $((now - 30 * day)) ]; then
+    finding issue "unreleased:$name" "$name has had unreleased changes for 30 days" "See https://github.com/$owner/$name/compare/$tag...main. To release them, raise the version."
+  fi
+}
+
+malicious
+for name in $(jq -r '.repos[].name' "$config"); do
+  keys "$name"
+  schedules "$name"
+  if [ "$(kind_of "$name")" = rust ]; then
+    releases "$name"
+    faults "$name"
+  else
+    unreleased "$name"
+  fi
+done
+renovate
+if [ "${MODEL_AUTH:-subscription}" = subscription ] && [ -n "${MODEL_TOKEN_ENDS:-}" ] &&
+  [ "$(date -d "$MODEL_TOKEN_ENDS" +%s)" -lt $((now + 30 * day)) ]; then
+  finding issue model-token "The Claude token ends on $MODEL_TOKEN_ENDS" "Make a new one with \`claude setup-token\`, as in the README, then set the variable \`MODEL_TOKEN_ENDS\`. Until then a break waits for you."
+fi

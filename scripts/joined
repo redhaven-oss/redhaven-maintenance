@@ -1,0 +1,22 @@
+#!/usr/bin/env bash
+# Runs `scripts/join-check` for each repository in the clones of `$1`. A repository that lacks
+# something gets an issue here, and nothing else happens there until it has everything. Shared files
+# that are only out of date don't count: `scripts/open` brings them up to date.
+set -euo pipefail
+. "$(dirname "$0")/lib"
+
+clones=${1:?name the folder of the clones}
+ready=()
+for name in $(jq -r '.repos[].name' "$config"); do
+  lacks=$("$root/scripts/join-check" "$name" "$clones/$name" | grep '^- ' | grep -v '^- These shared files differ' || true)
+  if [ -z "$lacks" ]; then
+    ready+=("$name")
+  else
+    finding issue "join:$name" "$name lacks something that the maintenance needs" "$lacks"
+  fi
+done
+{
+  echo "ready<<END"
+  printf '%s\n' "${ready[@]}"
+  echo END
+} | tee -a "${GITHUB_OUTPUT:-/dev/null}"

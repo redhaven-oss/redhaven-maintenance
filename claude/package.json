@@ -1,0 +1,8 @@
+{
+  "name": "claude",
+  "private": true,
+  "description": "The version of Claude Code that the job `model` runs. Renovate raises it.",
+  "dependencies": {
+    "@anthropic-ai/claude-code": "2.1.358"
+  }
+}

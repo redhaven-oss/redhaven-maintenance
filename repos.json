@@ -1,0 +1,73 @@
+{
+  "owner": "redhaven-oss",
+  "home": "redhaven-maintenance",
+  "maintainer": "therecluse26",
+  "framework": {
+    "repository": "laravel/rust-framework",
+    "branch": "0.x",
+    "crates": ["laravel-rust", "laravel-rust-database"]
+  },
+  "handled": ["redhaven-tenant-contract@1.0.0", "redhaven-tenant-contract@1.0.1"],
+  "owned": {
+    ".github/CODEOWNERS": "names the files that hold this repository's rules",
+    ".github/workflows/tests.yml": "runs this repository's own tests",
+    "clippy.toml": "names this repository's own bans",
+    "rust-toolchain.toml": "Renovate raises it here when this repository's checks pass",
+    "scripts/check": "runs this repository's own packages"
+  },
+  "repos": [
+    {
+      "name": "tenantry",
+      "kind": "rust",
+      "owned": {
+        ".cargo/mutants.toml": "its tests need no --no-tests=pass",
+        ".config/nextest.toml": "one test needs all the connections of the database",
+        ".github/workflows/mutants.yml": "MariaDB needs snapshot isolation off",
+        ".github/workflows/oracle.yml": "runs its own oracle",
+        ".github/workflows/release.yml": "publishes six crates, and the contract has a version of its own",
+        ".github/workflows/showcase.yml": "runs its own showcase, which has a frontend",
+        "scripts/mutants-in-diff": "tests the mutants of several crates",
+        "scripts/publish": "publishes six crates, and the contract has a version of its own",
+        "scripts/semver": "the contract can never break"
+      }
+    },
+    {
+      "name": "sourcery",
+      "kind": "rust",
+      "owned": {
+        "scripts/mutants-in-diff": "tests the mutants of two crates, and a timeout fails"
+      }
+    },
+    {
+      "name": "conveyance",
+      "kind": "rust",
+      "owned": {
+        ".cargo/mutants.toml": "leaves out two mutants that equal the code",
+        ".github/workflows/oracle.yml": "runs its own oracle"
+      }
+    },
+    {
+      "name": "tenant-adapters",
+      "kind": "rust",
+      "owned": {
+        ".github/workflows/mutants.yml": "runs for each adapter",
+        ".github/workflows/oracle.yml": "runs its own oracles",
+        ".github/workflows/release.yml": "each adapter has a version of its own",
+        "scripts/adapters": "lists the adapters",
+        "scripts/mutants-in-diff": "runs for each adapter",
+        "scripts/oracles": "runs its own oracles",
+        "scripts/publish": "each adapter has a version of its own",
+        "scripts/semver": "each adapter has a version of its own"
+      }
+    },
+    {
+      "name": "secret-loader",
+      "kind": "rust",
+      "owned": {
+        ".github/workflows/oracle.yml": "runs its own oracle",
+        "scripts/vaults": "starts its own vaults"
+      }
+    },
+    { "name": "evidence-kit", "kind": "node" }
+  ]
+}

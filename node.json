@@ -1,0 +1,50 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "description": "Renovate for evidence-kit. Nothing merges there without the maintainer, because its README installs from main.",
+  "extends": [
+    "config:recommended",
+    "helpers:pinGitHubActionDigests",
+    ":disableDependencyDashboard",
+    ":semanticCommitsDisabled",
+    ":automergeDisabled"
+  ],
+  "ignorePresets": [
+    ":ignoreModulesAndTests"
+  ],
+  "timezone": "Etc/UTC",
+  "minimumReleaseAge": "3 days",
+  "internalChecksFilter": "strict",
+  "github-actions": {
+    "managerFilePatterns": [
+      "/^templates/.+\\.ya?ml$/"
+    ]
+  },
+  "customManagers": [
+    {
+      "customType": "regex",
+      "description": "The commit of open-capture that lib/opencapture.mjs installs.",
+      "managerFilePatterns": [
+        "/^lib/opencapture\\.mjs$/"
+      ],
+      "matchStrings": [
+        "\"https://github\\.com/(?<depName>[^\"]+?)\\.git\";[\\s\\S]*?OPEN_CAPTURE_COMMIT = \"(?<currentDigest>[0-9a-f]{40})\""
+      ],
+      "datasourceTemplate": "git-refs",
+      "packageNameTemplate": "https://github.com/{{depName}}",
+      "currentValueTemplate": "main"
+    }
+  ],
+  "packageRules": [
+    {
+      "description": "These change once a month: any commit to the repository of open-capture counts as an update.",
+      "matchManagers": [
+        "github-actions",
+        "custom.regex"
+      ],
+      "groupName": "Actions and open-capture",
+      "schedule": [
+        "before 6am on the first day of the month"
+      ]
+    }
+  ]
+}

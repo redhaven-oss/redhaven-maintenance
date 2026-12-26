@@ -1,0 +1,12 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "extends": ["local>redhaven-oss/redhaven-maintenance"],
+  "packageRules": [
+    {
+      "description": "Claude Code and the linters change once a month, in one pull request. Claude Code has a release on most days.",
+      "matchManagers": ["npm", "pip_requirements"],
+      "groupName": "Tools",
+      "schedule": ["before 6am on the first day of the month"]
+    }
+  ]
+}

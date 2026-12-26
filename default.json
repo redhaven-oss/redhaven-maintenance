@@ -1,0 +1,42 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "description": "Renovate for the Rust repositories of redhaven-oss. Decision 2 of docs/design.md says why. The daily run moves the framework and our own crates, not Renovate.",
+  "extends": ["config:recommended", "helpers:pinGitHubActionDigests", ":disableDependencyDashboard", ":semanticCommitsDisabled"],
+  "ignorePresets": [":ignoreModulesAndTests"],
+  "timezone": "Etc/UTC",
+  "minimumReleaseAge": "3 days",
+  "minimumReleaseAgePackageManagerSync": true,
+  "internalChecksFilter": "strict",
+  "platformAutomerge": true,
+  "vulnerabilityAlerts": { "minimumReleaseAge": null, "automerge": false },
+  "lockFileMaintenance": { "enabled": true, "schedule": ["before 6am on monday"] },
+  "cargo": { "rangeStrategy": "replace" },
+  "packageRules": [
+    {
+      "description": "Our crates and the framework. The daily run moves them together, in the order of the graph.",
+      "matchManagers": ["cargo"],
+      "matchPackageNames": ["laravel-rust{/,}**", "redhaven-*"],
+      "enabled": false
+    },
+    {
+      "description": "A person wrote each `=` pin for a reason, so nothing changes it.",
+      "matchManagers": ["cargo"],
+      "matchCurrentValue": "/^\\s*=/",
+      "enabled": false
+    },
+    {
+      "description": "Spatie's crates follow the framework, so they don't wait.",
+      "matchManagers": ["cargo"],
+      "matchPackageNames": ["spatie-*"],
+      "rangeStrategy": "update-lockfile",
+      "minimumReleaseAge": null,
+      "groupName": "Spatie"
+    },
+    {
+      "description": "Actions change once a month, in one pull request.",
+      "matchManagers": ["github-actions"],
+      "groupName": "GitHub Actions",
+      "schedule": ["before 6am on the first day of the month"]
+    }
+  ]
+}

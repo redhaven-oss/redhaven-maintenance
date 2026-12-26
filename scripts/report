@@ -1,0 +1,98 @@
+#!/usr/bin/env bash
+# Turns the findings of a central run into issues of this repository: `scripts/report findings.jsonl`.
+# `finding` in `scripts/lib` writes a finding. Its level says what happens:
+#   urgent   an issue that the maintainer gets on their phone. It never closes by itself, and gets a
+#            comment on each day that it is open. This repository is public, so its text only names a
+#            runbook.
+#   issue    one issue for each key. It closes when a run no longer finds the problem.
+#   waiting  a line of the status issue. After 7 days, an issue.
+#   record   a line of the status issue.
+#   try      counts one try of the model, for `scripts/plan`.
+# After a run that stopped, `PARTIAL=true` closes no issue, because the run may not have looked. The
+# status issue holds the state between two runs, in a comment that the page doesn't show. With
+# `DRY_RUN=1`, prints each change and makes none. Needs a `GH_TOKEN` that can write issues here.
+set -euo pipefail
+. "$(dirname "$0")/lib"
+
+[ -f "${1:?name the file of the findings}" ] || fail "$1 is missing."
+findings=$(mktemp)
+trap 'rm -f "$findings"' EXIT
+# A text can hold the output of a build. It gets no marker of its own, and mentions nobody.
+jq -c '(.title, .body) |= (gsub("<!--"; "< !--") | gsub("@(?=[A-Za-z0-9])"; "@\u200b"))' "$1" >"$findings"
+maintainer=$(jq -r .maintainer "$config")
+repo=repos/$owner/$home
+today=${TODAY:-$(date -u +%Y-%m-%d)}
+
+change() {
+  if [ -n "${DRY_RUN:-}" ]; then
+    printf '%s\n' "$*"
+  else
+    gh api "$@" --silent
+  fi
+}
+marker() { printf '<!-- key: %s -->' "$1"; }
+
+for label in urgent maintenance; do
+  gh api "$repo/labels/$label" --silent 2>/dev/null || change -X POST "$repo/labels" -f "name=$label"
+done
+# Only the issues that the bot wrote count: this repository is public, and anyone can copy a marker.
+open=$(gh api --paginate "$repo/issues?state=open&per_page=100" |
+  jq -s '[add[] | select(.pull_request == null and .user.type == "Bot")
+    | {number, body: (.body // ""), urgent: any(.labels[]; .name == "urgent")}]')
+number_of() { jq -r --arg marker "$(marker "$1")" 'first(.[] | select(.body | contains($marker)) | .number) // empty' <<<"$open"; }
+
+status=$(number_of status)
+state=${STATE:-$("$root/scripts/state")}
+
+# The first day of each thing that a run waits for, and the tries of the model.
+state=$(jq -c --arg today "$today" --argjson partial "${PARTIAL:-false}" --slurpfile found "$findings" '
+  .waiting as $before | .branch as $branch
+  | .waiting = (if $partial then $before else {} end) + ([$found[] | select(.level == "waiting") | {(.key): ($before[.key] // $today)}] | add // {})
+  | .tries = (reduce ($found[] | select(.level == "try") | .key) as $key (.tries; .[$key] += 1))
+  | .branch = ([$found[] | select(.level == "branch") | .title] | last // $branch)' <<<"$state")
+
+# What waits for more than 7 days is an issue.
+wanted=$(jq -c --argjson state "$state" --arg today "$today" '
+  def days: (($today + "T00:00:00Z" | fromdate) - (. + "T00:00:00Z" | fromdate)) / 86400;
+  if .level == "waiting" and ($state.waiting[.key] | days) >= 7 then .level = "issue" else . end
+  | select(.level == "issue" or .level == "urgent")' "$findings" | jq -sc 'unique_by(.key)')
+
+while read -r found; do
+  [ -n "$found" ] || continue
+  key=$(jq -r .key <<<"$found")
+  title=$(jq -r .title <<<"$found")
+  level=$(jq -r .level <<<"$found")
+  number=$(number_of "$key")
+  if [ -n "$number" ]; then continue; fi
+  labels=(-f "labels[]=maintenance")
+  if [ "$level" = urgent ]; then labels+=(-f "labels[]=urgent" -f "assignees[]=$maintainer"); fi
+  change -X POST "$repo/issues" -f "title=$title" "${labels[@]}" \
+    -f "body=$(jq -r .body <<<"$found" | head -c 60000)"$'\n\n'"$(marker "$key")"
+done < <(jq -c '.[]' <<<"$wanted")
+
+while IFS=$'\t' read -r number urgent key; do
+  [ -n "$number" ] && [ "$key" != status ] || continue
+  if [ "$urgent" = true ]; then
+    change -X POST "$repo/issues/$number/comments" -f "body=@$maintainer This is still open. Close it when the runbook is done."
+  elif [ "${PARTIAL:-false}" = false ] && ! jq -e --arg key "$key" 'any(.[]; .key == $key)' <<<"$wanted" >/dev/null; then
+    change -X POST "$repo/issues/$number/comments" -f "body=The run of $today no longer finds this problem."
+    change -X PATCH "$repo/issues/$number" -f state=closed
+  fi
+done < <(jq -r '.[] | [.number, .urgent, (.body | capture("<!-- key: (?<key>.*) -->$").key)] | @tsv' <<<"$open")
+
+body=$(
+  echo "The last central run finished on $today. This issue lists what needs nobody. A problem that needs the maintainer gets an issue of its own."
+  echo
+  jq -r --argjson state "$state" 'select(.level == "record" or .level == "waiting")
+    | "- **\(.title)**" + (if .level == "waiting" then " Waiting since \($state.waiting[.key])." else "" end)
+      + (if .body == "" then "" else " " + (.body | gsub("\\s+"; " ") | .[0:600]) end)' "$findings" | sort -u
+  echo
+  marker status
+  echo
+  echo "<!-- state: $state -->"
+)
+if [ -n "$status" ]; then
+  change -X PATCH "$repo/issues/$status" -f "body=$body"
+else
+  change -X POST "$repo/issues" -f "title=Status of the maintenance" -f "labels[]=maintenance" -f "body=$body"
+fi
