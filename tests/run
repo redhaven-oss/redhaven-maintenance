@@ -81,6 +81,23 @@ into=$temp/age
 mkdir -p "$into"/{scripts,.github} "$temp/age-bin"
 cp "$root/shared/scripts/lock-age" "$into/scripts/"
 printf '* @owner\nCargo.lock\n' >"$into/.github/CODEOWNERS"
+cat >"$into/Cargo.toml" <<'TOML'
+[package]
+name = "shipped"
+version = "1.0.0"
+[dependencies]
+serde = "1.0"
+base64 = { version = "0.22", features = ["std"] }
+pinned = "=1.2.3"
+laravel-rust = "0.5"
+[dev-dependencies]
+syn = "2"
+TOML
+mkdir -p "$into/tests" "$into/macros"
+sed 's/^version = "1.0.0"/&\npublish = false/' "$into/Cargo.toml" >"$into/tests/Cargo.toml"
+printf '[package]\nname = "macros"\n[lib]\nproc-macro = true\n[dependencies]\nsyn = "2"\n' >"$into/macros/Cargo.toml"
+echo '{"version": "1.0.0", "scripts": {"build": "vite"}, "devDependencies": {"nodemon": "3.1.11"}}' >"$into/package.json"
+echo '{"packages": {"": {}, "node_modules/nodemon": {"version": "3.1.9", "resolved": "https://registry.npmjs.org/nodemon/-/nodemon-3.1.9.tgz", "integrity": "sha512-x"}}}' >"$into/package-lock.json"
 package() { printf '\n[[package]]\nname = "%s"\nversion = "%s"\nsource = "%s"\n' "$1" "$2" "${3:-registry+https://github.com/rust-lang/crates.io-index}"; }
 { echo 'version = 4'; package serde 1.0.200; package left 1.0.0; } >"$into/Cargo.lock"
 printf '[toolchain]\nchannel = "1.98.0"\nprofile = "minimal"\n' >"$into/rust-toolchain.toml"
@@ -90,6 +107,7 @@ cat >"$temp/age-bin/gh" <<'SH'
 case "$*" in
   *labels=urgent*) [ "${URGENT:-0}" != unreadable ] && echo "${URGENT:-0}" ;;
   *reviews*) printf '%s\n' "${REVIEWS:-}" ;;
+  *pulls/1*) echo "${AUTHOR:-renovate[bot]}" ;;
 esac
 SH
 chmod +x "$temp/age-bin/gh"
@@ -113,6 +131,21 @@ accepts "a new Rust" aged 'sed -i s/1.98.0/1.99.0/ rust-toolchain.toml'
 rejects "a Rust that is too new" "Rust 1.99.0 is from" aged OLDEST=2026-01-01T00:00:00Z 'sed -i s/1.98.0/1.99.0/ rust-toolchain.toml'
 rejects "another change of the toolchain" "more than the version" aged 'sed -i s/minimal/default/ rust-toolchain.toml'
 rejects "a nightly Rust" "more than the version" aged 'sed -i s/1.98.0/nightly/ rust-toolchain.toml'
+accepts "a breaking version that only the tests use" aged 'sed -i "s/syn = .2./syn = \"3\"/" Cargo.toml macros/Cargo.toml'
+accepts "a breaking version in a crate that nobody gets" aged 'sed -i s/0.22/0.23/ tests/Cargo.toml'
+accepts "a later version of a crate that users get" aged 'sed -i "s/serde = .1.0./serde = \"1.1\"/" Cargo.toml'
+rejects "a breaking version of a crate that users get" "base64 0.23 is a breaking version" aged 'sed -i s/0.22/0.23/ Cargo.toml'
+rejects "an older version" "isn't a plain raise" aged 'sed -i "s/syn = .2./syn = \"1\"/" Cargo.toml'
+rejects "an = pin" "isn't a plain raise" aged 'sed -i s/=1.2.3/=1.2.4/ Cargo.toml'
+rejects "the framework in a manifest" "laravel-rust 0.6 needs the owner" aged 'sed -i s/0.5/0.6/ Cargo.toml'
+rejects "a version of our own crate" "changes more than the versions" aged 'sed -i "s/^version = .1.0.0./version = \"1.0.1\"/" Cargo.toml'
+rejects "a new feature of a crate" "changes more than the versions" aged 'sed -i s/std/alloc/ Cargo.toml'
+rejects "a new manifest" "is new or gone" aged 'mkdir new && cp Cargo.toml new/'
+accepts "our own release, opened by the owner" aged AUTHOR=owner 'sed -i "s/^version = .1.0.0./version = \"1.0.1\"/" Cargo.toml'
+accepts "an npm package" aged 'sed -i s/3.1.11/3.1.14/ package.json; sed -i s/3.1.9/3.1.10/g package-lock.json'
+rejects "an npm package that is too new" "nodemon 3.1.10 is from 2025" aged OLDEST=2025-01-01T00:00:00Z 'sed -i s/3.1.9/3.1.10/g package-lock.json'
+rejects "an npm package from elsewhere" "not from npm" aged 'sed -i s/registry.npmjs.org/example.com/ package-lock.json'
+rejects "a script in package.json" "changes more than the versions" aged 'sed -i "s/\"vite\"/\"curl\"/" package.json'
 approved() {
   # The commit is known only after it is made, so an approval of any commit is written as HEAD.
   (
