@@ -28,7 +28,7 @@ The maintainer merges each pull request, except the ones that change only `Cargo
 
 ## Set up this repository
 
-Do these once, in this order. Nothing here holds a key before step 1 is done.
+Do these once, in this order. Nothing here holds a key before step 1 is done, and the daily run skips itself until `APP_CLIENT_ID` exists.
 
 1. **Make this repository public.** GitHub's free plan protects branches and environments only then.
 2. **Run `scripts/setup-repo redhaven-maintenance`,** and once for each repository of `repos.json`. It asks before it turns off an older branch rule.

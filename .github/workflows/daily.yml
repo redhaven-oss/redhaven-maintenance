@@ -26,6 +26,8 @@ env:
 
 jobs:
   watch:
+    # Nothing runs before the setup in the README. After it, Healthchecks.io notices a run that is missing.
+    if: vars.APP_CLIENT_ID != ''
     runs-on: ubuntu-latest
     timeout-minutes: 60
     environment: bot
@@ -278,7 +280,7 @@ jobs:
 
   report:
     needs: [watch, build, model, verify, open]
-    if: always()
+    if: always() && vars.APP_CLIENT_ID != ''
     runs-on: ubuntu-latest
     timeout-minutes: 10
     environment: bot
