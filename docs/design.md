@@ -120,11 +120,12 @@ Without `ignorePresets`, Renovate skips `examples/`. `"ignorePaths": []` doesn't
 
 **Decision.** The bot upgrades all five repositories together, and the merges go in order. Tenantry's pull request opens ready. The ones that test with Tenantry open as drafts, already tested against the upgraded Tenantry. After Tenantry's release, the bot updates the drafts and marks them ready.
 
-**Which versions a crate accepts.**
+**Which versions a crate accepts.** Only the newest line, such as 0.6.
 
-- The same code passes on the old and the new framework: accept both, as a patch release.
-- It doesn't: accept only the new one, as a breaking release.
-- Never accept more than two. CI tests each version that a crate accepts.
+- A new line, such as 0.6 after 0.5: each crate that uses the framework asks for it, as a breaking release.
+- A patch release, such as 0.5.1: only the lock files change, and no crate is released.
+
+**This changed in Phase 4.** The first decision was to accept both lines, as a patch release, when the same code passes on both. A test showed that this breaks applications. One on 0.4 that adds a crate which accepts 0.4 and 0.5 gets both frameworks in its lock file, also after `cargo update`, and the build fails until its owner runs `cargo update laravel-rust@0.5.0 --precise 0.4.0`. The adapters document that step today.
 
 **Waiting for Spatie.** Its version ranges accept any framework below 1.0, so only a build shows whether a crate works. Cargo names the crate that failed.
 
@@ -147,7 +148,7 @@ The five adapters share a lock file, so they move together.
 | --- | --- |
 | **Trigger** | Our own package fails to build, lint or test on a new framework or a new Rust, and fails again on a rerun |
 | **Never for** | Canary failures, outside crates, drift, other third-party updates, evidence-kit |
-| **Limits** | Two tries for each package and release. Each has 60 minutes, and a limit of turns (subscription) or $5 (API) |
+| **Limits** | Two tries for each repository and release. Each has 60 minutes, and a limit of turns (subscription) or $5 (API) |
 | **Reads** | The repository, the error, the framework's upgrade notes for that version |
 | **Never reads** | Issues, comments, the web |
 | **Sign-in** | The variable `MODEL_AUTH`: `subscription` (default) or `api`. A run gets only the one that is chosen |
@@ -168,6 +169,8 @@ If the subscription's allowance runs out, the try doesn't count, and the bot tri
 2. A code owner approves it. The maintainer can bypass this one in a pull request, because GitHub doesn't let authors approve their own.
 
 `CODEOWNERS` starts with `*` and ends with lines that give `Cargo.lock` and `rust-toolchain.toml` no owner.
+
+**One required job.** The branch rules ask for the job `passed`, which needs each other job of the tests, and for `age`. So a new job needs no change of a branch rule.
 
 **The patch check.** A script from `main`, which the model can't change, rejects a patch that:
 
@@ -202,6 +205,7 @@ The model may edit other tests, because Tenantry's move to framework 0.4 needed 
 | **Model job** | Its Claude sign-in. No GitHub write token. Tools: read, edit, search, and one check command |
 | **Build code in the model job** | None. It runs as another system user with an empty environment |
 | **Bot's GitHub App** | Contents, pull requests, workflows and issues: write. Tokens last an hour and name one repository. No administration, and no bypass of a rule |
+| **The same App, to look** | A token that only reads, for all repositories: also workflow runs, secret scanning alerts and Dependabot alerts |
 | **Release: check job** | None |
 | **Release: publish job** | A crates.io token of 30 minutes, from trusted publishing, in the environment `release` |
 
@@ -227,13 +231,13 @@ Each problem has one issue, which closes itself when the problem is gone. An urg
 
 **What means "rotate a key":**
 
-- crates.io has a version of one of our crates that no Git tag matches
+- crates.io has a version of one of our crates that no Git tag matches, after two hours
 - GitHub finds one of our keys in a repository
 - a crate or Action that a job of ours used is reported as malicious
 
 While an urgent issue is open, the `age` check fails everywhere, so nothing merges unattended.
 
-**An urgent issue says little,** because this repository is public: "Urgent: follow runbook 2". The runbook covers how to revoke each key, replace it, and look for damage. The bot never handles a key.
+**An urgent issue says little,** because this repository is public: "Urgent: follow runbook 2". The details aren't in the logs either. The maintainer sees them by running `scripts/watch` on their own computer. What stays visible after the runbook, such as a yanked version, goes in `handled` in `repos.json`. The runbook covers how to revoke each key, replace it, and look for damage. The bot never handles a key.
 
 **Rejected.** A second service for pushes, such as ntfy. Messages for unmaintained crates: a scan found 13 advisories, and 7 were only that.
 
@@ -403,6 +407,28 @@ These came up while writing. They weren't discussed as decisions.
 - **The limit of turns is 100** for each try with the subscription, until a real run shows a better number.
 - **An open urgent issue stops unattended merges** by failing the `age` check, because Renovate, not the bot, does those merges.
 - **Drafts stay red** until Tenantry is released, because their CI can't get a version that isn't published. The central run's own results are in the pull request.
+
+## Results of the acceptance tests
+
+| Test | Result |
+| --- | --- |
+| 1 Graph | Pass. The order is tenantry, tenant-adapters, sourcery, secret-loader, conveyance, and a broken `Cargo.toml` stops the run with its path |
+| 2 Upgrade from 0.4 to 0.5 | RES2 |
+| 3 Outside or ours | RES3 |
+| 4 Behavioral changes | Pass, against a local copy of tenantry |
+| 5 Build user can't read the sign-in | Pass for the mechanism, on a Linux machine. Not yet in the job itself |
+| 6 Only the chosen sign-in | Needs the keys. The workflow gives each step one of them |
+| 7 Limits of a try | Needs a real run. `tests/run` checks that tries are counted |
+| 8 Patch check | RES8 |
+| 9, 10, 12 Merging | Need the branch rules. `tests/run` checks the `age` script for each case |
+| 11 Age | Pass in `tests/run`, with real dates of crates.io |
+| 13, 14 Shared files | Pass |
+| 15 to 16 Releases | Need the environments, and a real release |
+| 17 Version without a tag | Pass. The issue names only the runbook, and the log is empty |
+| 18, 19 Phone and email | Need the maintainer's accounts |
+| 20 Disabled workflow | The watch reads the state of each workflow. Needs a workflow to turn off |
+| 21, 22 Joining | Need the pull requests to merge, and Renovate. Its own tool finds `open-capture`, the templates and the workflows in evidence-kit |
+| 23 Workflows without keys | Pass, in `scripts/check` |
 
 ## Not verified
 

@@ -65,3 +65,11 @@
 - `redhaven-tenant-spatie-webhook-client` uses `laravel-rust` for dev
 - `redhaven-tenant-spatie-webhook-client` uses `redhaven-tenant-contract`
 - `redhaven-tenant-spatie-webhook-client` uses `spatie-laravel-webhook-client`
+
+## secret-loader
+
+- `redhaven-secret-loader-with-tenantry` (not published) uses `laravel-rust` for dev
+- `redhaven-secret-loader-with-tenantry` (not published) uses `redhaven-tenantry` for dev
+- `redhaven-secret-loader` uses `laravel-rust`
+- `redhaven-secret-loader` uses `laravel-rust` for dev
+- `secret-loader-showcase` (not published) uses `laravel-rust`

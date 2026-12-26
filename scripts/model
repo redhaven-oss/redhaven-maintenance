@@ -35,7 +35,7 @@ cat >/opt/try/check <<CHECK
 #!/usr/bin/env bash
 # Runs the checks of $name on a copy, as another user. Prints the end of what they say.
 set -uo pipefail
-sudo rsync -a --delete --chown=builder: --exclude=/target --include=/.cargo/ --include=/.cargo/config.toml --include='/src/***' --exclude='/*' /opt/try/work/$name/ /home/builder/$name/
+sudo rsync -a --delete --chown=builder: --include=/.cargo/ --include=/.cargo/config.toml --include='/src/***' --exclude='/*' /opt/try/work/$name/ /home/builder/$name/
 sudo -u builder env -i HOME=/home/builder PATH=$CARGO_HOME/bin:/usr/local/bin:/usr/bin:/bin RUSTUP_HOME=$RUSTUP_HOME \\
   CARGO_HOME=/home/builder/.cargo CARGO_TARGET_DIR=/home/builder/target CARGO_TERM_COLOR=never \\
   bash -c 'cd /home/builder/$name/src && timeout 1500 scripts/check' >/tmp/check.log 2>&1

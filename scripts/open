@@ -134,6 +134,17 @@ if [ -n "$item" ] && [ -f "$result" ] && [ "$(jq -r .status "$result")" = passed
           echo
         fi
       fi
+      if [ "$(jq -r .kind <<<"$item")" = laravel-rust ]; then
+        # 0.5 of 0.5.0. A sentence such as "takes 0.4 and 0.5" is beyond the script that made this.
+        old=$(jq -r .from <<<"$item" | cut -d. -f1,2)
+        stale=$(git -C "$into" grep --cached -nE "laravel-rust.*\b${old/./\\.}\b" -- '*.md' ':!*CHANGELOG.md' ':!*ROADMAP.md' | cut -d: -f1,2 || true)
+        if [ "$old" != "$(cut -d. -f1,2 <<<"$version")" ] && [ -n "$stale" ]; then
+          echo "## Text that still names $old"
+          echo
+          awk '{ print "- `" $0 "`" }' <<<"$stale"
+          echo
+        fi
+      fi
       echo "## Checks"
       echo
       echo "\`scripts/check\` passed in [the daily run]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID)."

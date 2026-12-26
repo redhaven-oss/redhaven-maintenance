@@ -52,7 +52,8 @@ import re, sys
 text = open(sys.argv[1]).read().split("\njobs:\n")[1]
 jobs = re.split(r"^  ([\w-]+):\n", text, flags=re.M)[1:]
 jobs = dict(zip(jobs[::2], jobs[1::2]))
-needs = set(re.findall(r"[\w-]+", re.search(r"^    needs: \[(.*)\]$", jobs.pop("passed"), re.M)[1]))
+needs = re.search(r"^    needs: \[(.*)\]$", jobs.pop("passed"), re.M)
+needs = set(re.findall(r"[\w-]+", needs[1] if needs else ""))
 print(" ".join(sorted(set(jobs) - needs)))
 ' "$into/.github/workflows/tests.yml" 2>/dev/null); then
   [ -z "$tests" ] || gap "The job \`passed\` of .github/workflows/tests.yml needs these jobs too: $tests."

@@ -43,6 +43,8 @@ while read -r item; do
     continue
   fi
   "$root/scripts/upgrade" "$work/item.json" "$work" "$out"
+  # The later repositories need the source, and the machine has no room for each build.
+  git -C "$work/$name/src" clean -ffdXq
 
   status=$(jq -r .status "$out/$name.json")
   detail=$(jq -r .detail "$out/$name.json")
