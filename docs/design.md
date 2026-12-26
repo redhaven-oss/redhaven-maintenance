@@ -413,17 +413,17 @@ These came up while writing. They weren't discussed as decisions.
 | Test | Result |
 | --- | --- |
 | 1 Graph | Pass. The order is tenantry, tenant-adapters, sourcery, secret-loader, conveyance, and a broken `Cargo.toml` stops the run with its path |
-| 2 Upgrade from 0.4 to 0.5 | RES2 |
-| 3 Outside or ours | RES3 |
+| 2 Upgrade from 0.4 to 0.5 | Pass for all five Rust repositories, from their last commits before 0.5, each against the unreleased crates of the ones before it. Tenantry's `Cargo.toml` came out the same as the one made by hand |
+| 3 Outside or ours | Pass, in `tests/run`. In Tenantry's move to 0.4, whose tests really broke, the script says "ours" and names the test |
 | 4 Behavioral changes | Pass, against a local copy of tenantry |
 | 5 Build user can't read the sign-in | Pass for the mechanism, on a Linux machine. Not yet in the job itself |
 | 6 Only the chosen sign-in | Needs the keys. The workflow gives each step one of them |
 | 7 Limits of a try | Needs a real run. `tests/run` checks that tries are counted |
-| 8 Patch check | RES8 |
+| 8 Patch check | Pass, in `tests/run`. It accepts the fix that a person wrote for Tenantry's move to 0.4, and the checks pass with it. No model has written one yet |
 | 9, 10, 12 Merging | Need the branch rules. `tests/run` checks the `age` script for each case |
 | 11 Age | Pass in `tests/run`, with real dates of crates.io |
 | 13, 14 Shared files | Pass |
-| 15 to 16 Releases | Need the environments, and a real release |
+| 15 to 16 Releases | The dry run passes in each repository, but finds nothing to publish. The rest needs the environments, and a real release |
 | 17 Version without a tag | Pass. The issue names only the runbook, and the log is empty |
 | 18, 19 Phone and email | Need the maintainer's accounts |
 | 20 Disabled workflow | The watch reads the state of each workflow. Needs a workflow to turn off |
