@@ -189,9 +189,13 @@ def crates():
                     call(api, {"Authorization": token}, {"github_config": {"crate": crate, **want}})
                 print(f"{crate} takes releases from {name}.")
     for name in RUST:
-        if "CARGO_REGISTRY_TOKEN" in names("secret", "list", "--repo", f"{OWNER}/{name}"):
-            if input(f"Delete the old CARGO_REGISTRY_TOKEN of {name}? It isn't needed now. [y/N] ") == "y":
-                run("gh", "secret", "delete", "CARGO_REGISTRY_TOKEN", "--repo", f"{OWNER}/{name}")
+        for place in ([], ["--env", "release"]):
+            at = ["--repo", f"{OWNER}/{name}", *place]
+            if "CARGO_REGISTRY_TOKEN" in names("secret", "list", *at):
+                if input(f"Delete the old CARGO_REGISTRY_TOKEN of {name}? It isn't needed now. [y/N] ") == "y":
+                    run("gh", "secret", "delete", "CARGO_REGISTRY_TOKEN", *at)
+    print("If the organization has a CARGO_REGISTRY_TOKEN too, delete it here:")
+    show(f"https://github.com/organizations/{OWNER}/settings/secrets/actions")
     print("Now revoke the old token, and the one that you just made:")
     show("https://crates.io/settings/tokens")
 

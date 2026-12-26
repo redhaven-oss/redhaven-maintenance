@@ -27,7 +27,8 @@ def run(*command, text=None):
         packages = [{"name": f"redhaven-{name}", "publish": None}, {"name": "rules", "publish": []}]
         return json.dumps({"packages": packages})
     if command[1:3] in (["secret", "list"], ["variable", "list"]):
-        return json.dumps([{"name": name} for name in saved])
+        old = ["CARGO_REGISTRY_TOKEN"] if command[-3:] == ["release", "--json", "name"] and "redhaven-oss/tenantry" in command else []
+        return json.dumps([{"name": name} for name in [*saved, *old]])
     if command[1:3] == ["secret", "set"]:
         saved[command[3]] = text
     if command[1:3] == ["variable", "set"]:
@@ -81,6 +82,8 @@ assert manifests[0]["default_permissions"] == setup.PERMISSIONS and manifests[0]
 assert [config["crate"] for config in configs] == [f"redhaven-{name}" for name in setup.RUST]
 assert all(config["environment"] == "release" for config in configs)
 assert not any(key in part for key in ("pem-1", "sk-ant-oat-1", "cio-1", "hc-1") for command in ran for part in command), "A key is in an argument."
+deleted = [command for command in ran if command[1:3] == ["secret", "delete"]]
+assert [command[4:] for command in deleted] == [["--repo", "redhaven-oss/tenantry", "--env", "release"]]
 before = dict(saved)
 setup.main()
 assert saved == before and len(manifests) == 1, "A second run must change nothing."
