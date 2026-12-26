@@ -1,0 +1,10 @@
+#!/usr/bin/env bash
+# Prints the state that the last central run left in the status issue, as JSON. `scripts/report`
+# writes it.
+set -euo pipefail
+. "$(dirname "$0")/lib"
+
+# Only an issue of the bot counts, because anyone can open one here.
+gh api "repos/$owner/$home/issues?state=open&labels=maintenance&per_page=100" |
+  jq -r 'first(.[] | select(.user.type == "Bot") | .body // "" | select(contains("<!-- key: status -->"))) // ""' |
+  sed -nE 's/^<!-- state: (.*) -->$/\1/p' | grep . || echo '{"waiting": {}, "tries": {}}'

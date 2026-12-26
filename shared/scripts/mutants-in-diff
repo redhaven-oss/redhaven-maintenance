@@ -1,0 +1,130 @@
+#!/usr/bin/env bash
+# Tests the mutants in the lines that differ from main, on the database of
+# `{{SNAKE}}_TEST_DATABASE`. A run skips each mutant that an earlier run caught, on any database.
+# With `--last`, the script fails on a mutant that no run caught: a missed mutant, or one that ran
+# the tests past the timeout. With `--shard 3/8`, each run
+# tests the same eighth of the mutants. The other arguments go to cargo-mutants. `MUTANTS_BASE`
+# names a commit to differ from instead of main.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+last=false
+shard=
+args=()
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --last) last=true ;;
+    --shard)
+      shard=${2:?--shard needs a shard, such as 3/8}
+      shift
+      ;;
+    --shard=*) shard=${1#--shard=} ;;
+    *) args+=("$1") ;;
+  esac
+  shift
+done
+
+out="${RUNNER_TEMP:-target}/mutants"
+base=${MUTANTS_BASE:-$(git merge-base "origin/${GITHUB_BASE_REF:-main}" HEAD)}
+diff=$(git diff "$base" -- src)
+if [ ! -f "$out/changed.diff" ] || [ "$diff" != "$(cat "$out/changed.diff")" ]; then
+  rm -rf "$out"
+  mkdir -p "$out"
+  if [ -n "$diff" ]; then printf '%s\n' "$diff" >"$out/changed.diff"; else : >"$out/changed.diff"; fi
+fi
+
+# The databases whose runs the iteration holds, such as `SQLite` or `SQLite PostgreSQL`.
+case "${{{SNAKE}}_TEST_DATABASE:-sqlite:}" in
+  postgres*) database=PostgreSQL ;;
+  mysql*) database=MySQL ;;
+  mariadb*) database=MariaDB ;;
+  *) database=SQLite ;;
+esac
+grep -qx "$database" "$out/databases" 2>/dev/null || echo "$database" >>"$out/databases"
+ran=$(paste -sd ' ' "$out/databases")
+not_ran=$(printf '%s\n' SQLite PostgreSQL MySQL MariaDB | grep -vxF -f "$out/databases" | paste -sd ' ' || true)
+
+# In CI, the tree is a throwaway copy. Elsewhere, cargo-mutants copies it first.
+in_place=()
+if [ -n "${CI:-}" ]; then
+  in_place=(--in-place)
+else
+  # Cargo can't tell the copy's builds from the checkout's. So the copy builds in a folder of its
+  # own. Else a later test of the checkout runs the last mutant.
+  export CARGO_TARGET_DIR="$PWD/target/mutants-build"
+fi
+
+# cargo-mutants drops the caught mutants before it divides the rest into shards. Then each
+# database would get other mutants. So the script names the shard's mutants from the whole list,
+# and keeps to them.
+only=()
+if [ -n "$shard" ]; then
+  list=(cargo mutants --list --colors never --in-diff "$out/changed.diff" "${args[@]}")
+  names=$("${list[@]}" --shard "$shard" | sort)
+  if [ -z "$names" ]; then
+    echo "Shard $shard has no mutants."
+    exit 0
+  fi
+  only=(--re "^($(printf '%s\n' "$names" | sed -E 's/[][\.*+?(){}^$|]/\\&/g' | paste -sd '|'))\$")
+  # A name that the pattern doesn't match would drop its mutant without a word.
+  picked=$("${list[@]}" "${only[@]}" | sort)
+  if [ "$picked" != "$names" ]; then
+    echo "The pattern of shard $shard doesn't pick the shard's mutants. Fix it in $0." >&2
+    echo "It picks these mutants outside the shard:" >&2
+    comm -13 <(printf '%s\n' "$names") <(printf '%s\n' "$picked") >&2
+    echo "It misses these mutants of the shard:" >&2
+    comm -23 <(printf '%s\n' "$names") <(printf '%s\n' "$picked") >&2
+    echo "cargo-mutants 27 picks a \`delete field\` mutant of a struct with \`..\` whatever \`--re\` says." >&2
+    echo "Then write the struct without \`..\`." >&2
+    exit 1
+  fi
+fi
+
+# cargo-mutants counts a mutant that doesn't build as unviable, and passes. So when the code itself
+# doesn't build, as with a dependency that crates.io lacks, no mutant is tested, and the run passes.
+# The checkout builds in its own folder: in the copy's, Cargo can take a mutant's build for its own.
+if [ -s "$out/changed.diff" ] &&
+  ! env -u CARGO_TARGET_DIR cargo test --no-run -p redhaven-{{name}}; then
+  echo "The code doesn't build without a mutant, so no mutant was tested. Fix the build first." >&2
+  exit 1
+fi
+
+# The tests of a whole run take seconds. A mutant that runs them for a minute made them hang.
+timeout=60
+mutants=(cargo mutants --in-diff "$out/changed.diff" --iterate --output "$out" "${in_place[@]}"
+  --baseline skip --timeout "$timeout" "${only[@]}" "${args[@]}")
+
+status=0
+"${mutants[@]}" || status=$?
+case "$status" in
+  # 2: a mutant was missed. 3: a mutant ran the tests past the timeout. Neither is caught, so the
+  # next database tests it again, and --last fails on it.
+  0 | 2 | 3) ;;
+  *) exit "$status" ;;
+esac
+
+missed=$(cat "$out/mutants.out/missed.txt" 2>/dev/null || true)
+hung=$(cat "$out/mutants.out/timeout.txt" 2>/dev/null || true)
+if [ "$last" = false ] || { [ -z "$missed" ] && [ -z "$hung" ]; }; then exit 0; fi
+if [ -n "$missed" ]; then
+  echo
+  echo "No test on $ran fails when these lines change as shown:"
+  printf '%s\n' "$missed"
+fi
+if [ -n "$hung" ]; then
+  echo
+  echo "On $ran, the tests ran past the timeout of $timeout seconds when these lines change as shown:"
+  printf '%s\n' "$hung"
+  echo "A timeout is not a catch: no test says what the line does. Bound each loop of the tests that"
+  echo "waits for a change, such as with tokio::time::timeout, so that the mutant fails a test fast"
+  echo "and the test says why. A mutant that only slows the tests down needs a test that fails on it."
+fi
+if [ -n "$not_ran" ]; then
+  echo "$not_ran didn't run. If a line runs only on one of them, run this script on it first, with"
+  echo "{{SNAKE}}_TEST_DATABASE set to its URL, as .github/workflows/tests.yml does. Then run --last again."
+fi
+if [ -n "$missed" ]; then
+  echo "Add a test that fails for each line that a database runs."
+  exit 2
+fi
+exit 3

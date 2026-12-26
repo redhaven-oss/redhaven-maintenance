@@ -1,0 +1,240 @@
+#!/usr/bin/env bash
+# Moves one repository to another framework or Rust, and tests it:
+#   scripts/upgrade item.json work out [model.diff]
+# `item.json` is an item of `scripts/plan`. `work` holds the checkouts, and `out` gets `<repo>.json`,
+# `<repo>.diff` and `<repo>.log`. With `PREPARE=1`, it makes the change and tests nothing. A later repository tests with the crates of an earlier one that
+# crates.io doesn't have yet. It pushes nothing, and needs no token. The status in the JSON is:
+#   passed      the checks pass, and the diff is ready for a pull request
+#   ours        a package of the repository fails, twice. The model may try.
+#   outside     a crate of someone else fails, or needs the old framework. The next run tries again.
+#   blocked     a person has to decide: an `=` pin, a conflict, or versions that don't fit together
+set -euo pipefail
+. "$(dirname "$0")/lib"
+
+item=$(cat "${1:?name the file of the item}")
+mkdir -p "${2:?name the folder of the checkouts}" "${3:?name the folder of the results}"
+work=$(realpath "$2")
+out=$(realpath "$3")
+model=${4:+$(realpath "$4")}
+name=$(jq -r .repo <<<"$item")
+kind=$(jq -r .kind <<<"$item")
+version=$(jq -r .version <<<"$item")
+branch=maintenance/$kind-$version
+into=$work/$name/src
+log=$out/$name.log
+releases='{}'
+draft=false
+
+result() {
+  git -C "$into" add -A
+  git -C "$into" diff --cached --binary "$main" >"$out/$name.diff"
+  jq -n --argjson item "$item" --arg status "$1" --arg detail "$2" --arg branch "$branch" \
+    --argjson releases "$releases" --argjson draft "$draft" --arg main "$main" \
+    '$item + {$status, $detail, $branch, $releases, $draft, $main}' >"$out/$name.json"
+  sed -n 1,5p <<<"$name: $1. $2"
+  exit 0
+}
+commit() { git -C "$into" -c user.name=bot -c user.email=bot@invalid -c commit.gpgsign=false commit --quiet --allow-empty --no-verify -m "$1"; }
+# The part of a version that a requirement names: 0.6 of 0.6.1, and 1 of 1.2.3.
+line() { if [[ $1 == 0.* ]]; then cut -d. -f1,2 <<<"$1"; else cut -d. -f1 <<<"$1"; fi; }
+locks() { git -C "$into" ls-files '*Cargo.lock'; }
+# The versions of a crate in a lock file, the oldest first.
+locked() { grep -A1 "^name = \"$1\"\$" "$into/$2" | sed -nE 's/^version = "(.*)"$/\1/p' | sort -V || true; }
+manifests() { git -C "$into" ls-files -z '*Cargo.toml'; }
+# Asks for `$2` of the crate `$1` in each manifest, unless the requirement is an `=` pin.
+require() {
+  manifests | CRATE=$1 WANT=$2 xargs -0 perl -pi -e '
+    s/^(\Q$ENV{CRATE}\E = (?:\{[^\n]*?\bversion = )?")(?!=)[^"]+"/$1$ENV{WANT}"/;
+    s/^([\w-]+ = \{[^\n]*?\bpackage = "\Q$ENV{CRATE}\E"[^\n]*?\bversion = ")(?!=)[^"]+"/$1$ENV{WANT}"/;'
+}
+
+[ ! -e "$into" ] || fail "$into exists. Name a new folder for the checkouts."
+mkdir -p "$work/$name/.cargo"
+: >"$log"
+git clone --quiet "${CLONE_FROM:-https://github.com/$owner}/$name" "$into"
+cd "$into"
+main=$(git rev-parse "${MAIN:-origin/main}")
+git checkout --quiet --detach "$main"
+# The branch of an earlier run, with what a person or the model changed in it. A newer release starts
+# from the branch of the one before.
+earlier=$(git for-each-ref --format='%(refname:lstrip=3)' "refs/remotes/origin/maintenance/$kind-*" | sort -V | tail -n 1)
+if [ "$kind" != canary ] && [ -n "$earlier" ]; then
+  git checkout --quiet --detach "origin/$earlier"
+  if ! git -c user.name=bot -c user.email=bot@invalid -c commit.gpgsign=false merge --quiet --no-edit "$main" >>"$log" 2>&1; then
+    git merge --abort
+    result blocked "The branch $earlier conflicts with main. Merge main into it by hand."
+  fi
+fi
+
+# Cargo reads this file from the folder above the checkout, so the patches never get into a diff.
+patches=$work/$name/.cargo/config.toml
+echo '[patch.crates-io]' >"$patches"
+
+if [ "$kind" = rust ]; then
+  sed -i -E "s/^channel = \".*\"\$/channel = \"$version\"/" rust-toolchain.toml
+  rustup toolchain install >>"$log" 2>&1
+else
+  if [ "$kind" = canary ]; then
+    # The framework of the canary comes from a clone of its branch, not from crates.io.
+    while IFS=$'\t' read -r crate manifest number; do
+      echo "$crate = { path = \"$(dirname "$manifest")\" }" >>"$patches"
+      if [ "$crate" = laravel-rust ]; then version=$number; fi
+    done < <(cargo metadata --no-deps --format-version 1 --manifest-path "${CANARY:?names the clone of the framework}/Cargo.toml" |
+      jq -r '.packages[] | [.name, .manifest_path, .version] | @tsv')
+  fi
+
+  crates=$(jq -r '.framework.crates[]' "$config")
+  if pinned=$(git grep -nE "^($(paste -sd '|' <<<"$crates")) = (\{.*version = )?\"=" -- '*Cargo.toml'); then
+    result blocked "A requirement with \`=\` holds the framework back, and no script changes one: $pinned"
+  fi
+
+  # A new line of versions, such as 0.6 after 0.5, changes the requirements. That breaks each crate
+  # that has the framework in its public API: an application on the old line would build two
+  # frameworks. A patch release changes only the lock files.
+  before=$(for lock in $(locks); do locked laravel-rust "$lock"; done | sort -V | sed -n 1p)
+  if [ "$(line "$before")" != "$(line "$version")" ]; then
+    for crate in $crates; do require "$crate" "$(line "$version")"; done
+  fi
+
+  # The crates of the other repositories: the version that this run made, or else the newest one.
+  packages=$(cargo metadata --no-deps --format-version 1 | jq -r '.packages[].name')
+  others=$(find "$out" -name '*.json' ! -name "$name.json" -exec cat {} + | jq -sc '[.[] | select(.status == "passed" and .releases != {})]')
+  for crate in $(git grep -hoE '^redhaven-[a-z-]+ = ("|\{ version = )' -- '*Cargo.toml' | cut -d' ' -f1 | sort -u); do
+    if grep -qxF "$crate" <<<"$packages"; then continue; fi
+    made=$(jq -r --arg crate "$crate" 'first(.[].releases[$crate] // empty)' <<<"$others")
+    want=${made:-$(newest_of "$crate")}
+    have=$(locked "$crate" Cargo.lock | sed -n 1p)
+    if [ -n "$want" ] && [ "$(line "$have")" != "$(line "$want")" ]; then require "$crate" "$(line "$want")"; fi
+    if [ -n "$made" ]; then draft=true; fi
+  done
+  if [ "$draft" = true ]; then
+    # All crates of the other repository, because a crate with a new version can need its neighbours.
+    for other in $(jq -r '.[].repo' <<<"$others"); do
+      cargo metadata --no-deps --format-version 1 --manifest-path "$work/$other/src/Cargo.toml" |
+        jq -r '.packages[] | select(.publish != []) | "\(.name) = { path = \"\(.manifest_path | rtrimstr("/Cargo.toml"))\" }"'
+    done >>"$patches"
+  fi
+
+  # The next breaking version of each crate that uses the framework, and of each crate that shares
+  # its version, unless this branch or main has a version already that crates.io lacks.
+  if [ "$kind" = laravel-rust ]; then
+    lacks=$(cargo metadata --no-deps --format-version 1 | jq -r '
+      .packages as $all
+      | [$all[] | select(.publish != [] and any(.dependencies[]; .kind == null and .name == "laravel-rust"))] as $users
+      | $all[] | select(.publish != [])
+      | select(. as $one | any($users[]; .name == $one.name
+          or (.version == $one.version and any(.dependencies[]; .name == $one.name and .path != null))))
+      | [.name, .version, .manifest_path] | @tsv')
+    breaks=false
+    if [ "$(line "$before")" != "$(line "$version")" ]; then breaks=true; fi
+    while IFS=$'\t' read -r crate old manifest; do
+      released=$(versions_of "$crate" | jq -r --arg old "$old" 'select(.vers == $old) | .vers')
+      if [ -z "$released" ]; then
+        # An earlier run, or a person, raised it. Its dependants test with it until its release.
+        if [ "$(git show "$main:${manifest#"$into/"}" "$main:Cargo.toml" | grep -cF "version = \"$old\"")" = 0 ]; then
+          releases=$(jq -c --arg crate "$crate" --arg new "$old" '.[$crate] = $new' <<<"$releases")
+        fi
+        continue
+      fi
+      [ "$breaks" = true ] || continue
+      if [[ $old == 0.* ]]; then new=0.$(($(cut -d. -f2 <<<"$old") + 1)).0; else new=$(($(cut -d. -f1 <<<"$old") + 1)).0.0; fi
+      if grep -qE '^version\.workspace = true' "$manifest"; then manifest=Cargo.toml; fi
+      # The first `version` of a manifest is the package's own, or the workspace's.
+      OLD=$old NEW=$new perl -0pi -e 's/^version = "\Q$ENV{OLD}\E"$/version = "$ENV{NEW}"/m' "$manifest"
+      manifests | CRATE=$crate NEW=$new xargs -0 perl -pi -e '
+        s/^(\Q$ENV{CRATE}\E = \{ version = ")(?!=)[^"]+"/$1$ENV{NEW}"/'
+      releases=$(jq -c --arg crate "$crate" --arg new "$new" '.[$crate] = $new' <<<"$releases")
+    done <<<"$lacks"
+
+    # What the documents say about versions.
+    if [ "$breaks" = true ]; then
+      git ls-files -z '*README.md' | FROM=$(line "$before") TO=$(line "$version") xargs -0 -r perl -pi -e '
+        s/(`laravel-rust` )\Q$ENV{FROM}\E\b/$1$ENV{TO}/g;
+        s/^(laravel-rust = (?:\{ version = )?")\Q$ENV{FROM}\E"/$1$ENV{TO}"/;'
+      while IFS=$'\t' read -r crate old manifest; do
+        new=$(jq -r --arg crate "$crate" '.[$crate] // empty' <<<"$releases")
+        [ -n "$new" ] || continue
+        git ls-files -z '*README.md' | CRATE=$crate NAME=$name OLD=$(line "$old") NEW=$(line "$new") xargs -0 -r perl -pi -e '
+          s/^(\Q$ENV{CRATE}\E = (?:\{ version = )?")\Q$ENV{OLD}\E"/$1$ENV{NEW}"/;
+          s/(\u$ENV{NAME} )\Q$ENV{OLD}\E( needs )/$1$ENV{NEW}$2/g if $ENV{CRATE} eq "redhaven-$ENV{NAME}";'
+      done <<<"$lacks"
+      new=$(jq -r --arg crate "redhaven-$name" '.[$crate] // empty' <<<"$releases")
+      old=$(awk -F'\t' -v crate="redhaven-$name" '$1 == crate { print $2 }' <<<"$lacks")
+      if [ -f CHANGELOG.md ] && [ -n "$new" ]; then
+        entry="## $new
+
+The changes since $old. Migrations: none.
+
+### Breaking
+
+- Needs \`laravel-rust\` $(line "$version"). Set it in your application's \`Cargo.toml\` too.
+
+**All changes:** https://github.com/$owner/$name/compare/v$old...v$new
+
+"
+        ENTRY=$entry perl -0pi -e 's/^(?=## )/$ENV{ENTRY}/m' CHANGELOG.md
+      fi
+    fi
+  fi
+
+  for lock in $(locks); do
+    at=(--manifest-path "$(dirname "$lock")/Cargo.toml")
+    move_lock() {
+      local now spatie
+      cargo metadata --format-version 1 "${at[@]}" >/dev/null || return 1
+      now=$(locked laravel-rust "$lock" | sed -n 1p)
+      if [ "$now" != "$version" ]; then
+        cargo update "${at[@]}" "laravel-rust@$now" --precise "$version" || return 1
+      fi
+      spatie=$(grep -oE '^name = "spatie-[^"]+' "$lock" | cut -d'"' -f2 | sort -u || true)
+      if [ -n "$spatie" ]; then xargs cargo update "${at[@]}" <<<"$spatie" || return 1; fi
+    }
+    if ! move_lock >>"$log" 2>&1; then
+      result blocked "Cargo finds no versions that fit together for $lock: $(grep -A12 '^error' "$log" | tail -n 13 || true)"
+    fi
+    old=$(locked laravel-rust "$lock" | grep -vxF "$version" | sed -n 1p || true)
+    if [ -n "$old" ]; then
+      users=$(cargo tree "${at[@]}" --target all --edges all --invert "laravel-rust@$old" --depth 1 --prefix none 2>/dev/null |
+        sed 1d | cut -d' ' -f1,2 | sort -u | paste -sd ',')
+      result outside "$users still needs laravel-rust $old, beside $version, in $lock."
+    fi
+    # A patch that this lock file doesn't use leaves a note, which means nothing without the patch.
+    perl -0pi -e 's/\n\[\[patch\.unused\]\].*\z//s' "$lock"
+  done
+fi
+
+git add -A
+commit "The part that a script makes"
+if [ -n "$model" ]; then
+  if ! broken=$(MAIN=$main "$root/scripts/patch-check" "$into" "$model" 2>&1); then
+    result ours "The model's patch breaks a rule, so it isn't used:"$'\n'"$broken"
+  fi
+  git apply --index "$model"
+  commit "The part of the model"
+fi
+
+if [ -n "${PREPARE:-}" ]; then result passed "Not tested in this step."; fi
+
+export CARGO_TERM_COLOR=never
+again() {
+  echo "== Again, in case the first failure was chance"
+  scripts/check
+}
+if scripts/check >>"$log" 2>&1 || again >>"$log" 2>&1; then
+  result passed "Its checks pass."
+fi
+
+# The framework can need a newer Rust than the one that `rust-toolchain.toml` pins. Renovate raises it.
+rust=$(grep -oE 'requires rustc [0-9.]+' "$log" | sort -uV | tail -n 1 || true)
+if [ -n "$rust" ]; then result outside "A crate $rust, and this repository builds with $(rustc --version | cut -d' ' -f2)."; fi
+
+# Whose code doesn't build: Cargo names the package of each error.
+broken=$(
+  for lock in $(locks); do
+    cargo check --manifest-path "$(dirname "$lock")/Cargo.toml" --workspace --all-targets --keep-going --message-format json 2>/dev/null |
+      jq -r 'select(.reason == "compiler-message" and .message.level == "error") | .package_id' || true
+  done | sort -u
+)
+outside=$(grep '^registry+' <<<"$broken" | sed 's/.*#//' | sort -u | paste -sd ' ' || true)
+if [ -n "$outside" ]; then result outside "These crates don't build: $outside"; fi
+result ours "$(grep -vE '^\s*(Compiling|Checking|Downloaded|Downloading|Running|Finished)|^test .* ok$|^\s*$' "$log" | tail -n 60 || true)"

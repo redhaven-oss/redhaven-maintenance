@@ -1,0 +1,21 @@
+#!/usr/bin/env bash
+# The checks that CI runs. Run it before you finish a change. Needs jq, shellcheck and actionlint.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+mapfile -t scripts < <(grep -lE '^#!/usr/bin/env bash|^# shellcheck shell=bash' scripts/* tests/run)
+# SC1091, SC2154 and SC2034: shellcheck doesn't follow `scripts/lib`. SC2016: Perl's own variables.
+shellcheck --exclude=SC1091,SC2154,SC2034,SC2016 "${scripts[@]}"
+actionlint
+scripts/check-workflows .github/workflows
+
+# The shared files as a repository gets them.
+copy=$(mktemp -d)
+trap 'rm -rf "$copy"' EXIT
+mkdir -p "$copy/.github"
+scripts/sync secret-loader "$copy"
+shellcheck --exclude=SC2016 "$copy"/scripts/* "$copy"/.claude/hooks/*
+actionlint "$copy"/.github/workflows/*.yml
+scripts/check-workflows "$copy/.github/workflows"
+
+tests/run

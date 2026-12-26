@@ -1,0 +1,55 @@
+#!/usr/bin/env bash
+# The dependency graph of the Rust repositories, from the `Cargo.toml` files in the clones of `$1`.
+#   scripts/graph clones links   repository, package, published, kind, dependency, requirement
+#   scripts/graph clones order   the repositories, each after the ones whose packages it uses
+#   scripts/graph clones text    `docs/graph.md`, for people to read
+set -euo pipefail
+. "$(dirname "$0")/lib"
+
+clones=${1:?name the folder of the clones}
+what=${2:-links}
+
+links=$(
+  for name in $(repos rust); do
+    [ -d "$clones/$name" ] || fail "$clones/$name is missing. Run scripts/clone first."
+    git -C "$clones/$name" ls-files '*Cargo.toml' | while read -r manifest; do
+      cargo metadata --no-deps --format-version 1 --manifest-path "$clones/$name/$manifest" 2>"$clones/graph.err" ||
+        fail "Cargo can't read $name/$manifest: $(cat "$clones/graph.err")"
+    done | jq -r --arg name "$name" '.packages[] | . as $package | .dependencies[]
+      | [$name, $package.name, ($package.publish != []), (.kind // "normal"), .name, .req, (.path != null)]
+      | @tsv'
+  done | sort -u
+)
+
+# The packages of each repository, from the links and from the crates without dependencies.
+homes=$(
+  for name in $(repos rust); do
+    git -C "$clones/$name" ls-files '*Cargo.toml' | while read -r manifest; do
+      cargo metadata --no-deps --format-version 1 --manifest-path "$clones/$name/$manifest"
+    done | jq -r --arg name "$name" '.packages[] | "\(.name)\t\($name)"'
+  done | sort -u
+)
+
+case $what in
+  links) printf '%s\n' "$links" ;;
+  order)
+    {
+      for name in $(repos rust); do echo "$name $name"; done
+      awk -F'\t' 'NR == FNR { home[$1] = $2; next } $5 in home && home[$5] != $1 { print home[$5], $1 }' \
+        <(printf '%s\n' "$homes") <(printf '%s\n' "$links") | sort -u
+    } | tsort
+    ;;
+  text)
+    echo "# Dependency graph"
+    echo
+    echo "\`scripts/graph\` writes this file for people to read. No script reads it."
+    for name in $(repos rust); do
+      printf '\n## %s\n\n' "$name"
+      awk -F'\t' -v name="$name" '
+        $1 == name && $7 == "false" && $5 ~ /^(laravel-rust|redhaven-|spatie-)/ {
+          print "- `" $2 "`" ($3 == "true" ? "" : " (not published)") " uses `" $5 "`" ($4 == "normal" ? "" : " for " $4)
+        }' <<<"$links" | sort -u
+    done
+    ;;
+  *) fail "Unknown output $what: links, order or text." ;;
+esac

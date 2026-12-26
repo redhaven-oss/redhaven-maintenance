@@ -1,0 +1,82 @@
+#!/usr/bin/env bash
+# Names each thing that a repository still needs before this one looks after it, and fails when there
+# is any: `scripts/join-check sourcery clones/sourcery`. `--files` leaves out the settings on GitHub,
+# which need a `GH_TOKEN` that can read them.
+set -euo pipefail
+. "$(dirname "$0")/lib"
+
+name=${1:?name the repository}
+into=${2:?name its folder}
+only=${3:-}
+kind=$(kind_of "$name")
+gaps=0
+
+gap() {
+  gaps=$((gaps + 1))
+  echo "- $*"
+}
+has() { [ -f "$into/$1" ] && grep -qE -- "$2" "$into/$1"; }
+
+owners=$(grep -vE '^\s*(#|$)' "$into/.github/CODEOWNERS" 2>/dev/null || true)
+grep -qE '^\*\s+@' <<<"$owners" ||
+  gap ".github/CODEOWNERS needs a first line \`*\` with the owner, so that each file has one."
+
+if [ "$kind" = rust ]; then
+  [ "$(tail -n 2 <<<"$owners" | sort | paste -sd ' ')" = "Cargo.lock rust-toolchain.toml" ] ||
+    gap ".github/CODEOWNERS needs \`Cargo.lock\` and \`rust-toolchain.toml\` as its last lines, without an owner."
+
+  copy=$(mktemp -d)
+  trap 'rm -rf "$copy"' EXIT
+  git -C "$into" archive HEAD | tar -x -C "$copy"
+  "$root/scripts/sync" "$name" "$copy"
+  stale=$(diff -rq "$copy" "$into" -x .git -x target -x node_modules | sed -E "s|^Files $copy/(.*) and .*|\1|; s|^Only in $copy/?(.*): |\1/|; s|^Only in $into/?(.*): |\1/|; s|^/||" | sort | paste -sd ' ' || true)
+  [ -z "$stale" ] || gap "These shared files differ from the master: $stale. Merge the pull request that this repository opens."
+
+  shared=$(awk '{ print $2 }' "$copy/.github/shared.sha256")
+  while read -r file; do
+    grep -qxF "$file" <<<"$shared"$'\n'.github/shared.sha256$'\n'"$(owned_by "$name")" ||
+      gap "$file is neither shared nor owned. Name it in repos.json of $home, with a reason, or remove it."
+  done < <(git -C "$into" ls-files | grep -E '^(scripts|\.github|\.claude|\.cargo|\.config)/|^[^/]+\.toml$|^renovate\.json$' | grep -vx Cargo.toml)
+
+  has rust-toolchain.toml '^channel = "[0-9]+\.[0-9]+\.[0-9]+"$' ||
+    gap "rust-toolchain.toml needs an exact version of Rust as its channel."
+  has scripts/check '^scripts/shared-files$' ||
+    gap "scripts/check needs a line \`scripts/shared-files\`, which checks the shared files."
+else
+  has renovate.json 'github>[^"]*:node' || gap "renovate.json needs to extend \`github>$owner/$home:node\`."
+fi
+
+# The branch rules ask for `passed` alone, so it needs each other job of the tests.
+if tests=$(python3 -c '
+import re, sys
+text = open(sys.argv[1]).read().split("\njobs:\n")[1]
+jobs = re.split(r"^  ([\w-]+):\n", text, flags=re.M)[1:]
+jobs = dict(zip(jobs[::2], jobs[1::2]))
+needs = set(re.findall(r"[\w-]+", re.search(r"^    needs: \[(.*)\]$", jobs.pop("passed"), re.M)[1]))
+print(" ".join(sorted(set(jobs) - needs)))
+' "$into/.github/workflows/tests.yml" 2>/dev/null); then
+  [ -z "$tests" ] || gap "The job \`passed\` of .github/workflows/tests.yml needs these jobs too: $tests."
+else
+  gap ".github/workflows/tests.yml needs a job \`passed\` with \`needs: [...]\` of each other job."
+fi
+
+loose=$(git -C "$into" grep -hoE 'uses: +[^./ ][^ ]*@[^ ]+' -- .github/workflows | grep -vE '@[0-9a-f]{40}$' | sort -u | sed 's/uses: *//' | paste -sd ' ' || true)
+[ -z "$loose" ] || gap "These Actions aren't pinned to a commit: $loose."
+
+if [ "$only" != --files ]; then
+  rules=$(gh api "repos/$owner/$name/rulesets" --jq '.[] | select(.enforcement == "active") | .name')
+  for rule in Checks Owner; do
+    grep -qx "$rule" <<<"$rules" || gap "The branch rule $rule is missing. The maintainer runs scripts/setup-repo $name."
+  done
+  gh api "repos/$owner/$name/dependabot/alerts?per_page=1" >/dev/null 2>&1 ||
+    gap "The security alerts are off, or the App can't read them. The maintainer runs scripts/setup-repo $name."
+  gh api "repos/$owner/$name/secret-scanning/alerts?per_page=1" >/dev/null 2>&1 ||
+    gap "The secret scanning is off, or the App can't read it. The maintainer runs scripts/setup-repo $name."
+  if [ "$kind" = rust ]; then
+    gh api "repos/$owner/$name/environments/release" >/dev/null 2>&1 ||
+      gap "The environment \`release\` is missing. The maintainer runs scripts/setup-repo $name."
+  fi
+fi
+
+if [ "$gaps" -eq 0 ]; then echo "$name has everything."; fi
+[ "$gaps" -eq 0 ]

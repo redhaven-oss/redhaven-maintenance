@@ -1,0 +1,154 @@
+#!/usr/bin/env bash
+# Opens, updates and closes the pull requests of the bot in one repository:
+#   scripts/open sourcery plan.json out
+# `out` holds the results of `scripts/build`. It has the App's token in `GH_TOKEN`, so it runs no code
+# of the repository, and no Cargo. A build made the results, so it takes only files that an upgrade can
+# change.
+set -euo pipefail
+. "$(dirname "$0")/lib"
+
+name=${1:?name the repository}
+plan=${2:?name the file of the plan}
+out=$(realpath "${3:?name the folder of the results}")
+repo=repos/$owner/$name
+into=$(mktemp -d)
+trap 'rm -rf "$into"' EXIT
+git clone --quiet "https://x-access-token:$GH_TOKEN@github.com/$owner/$name" "$into"
+git -C "$into" config user.name "redhaven-maintenance[bot]"
+git -C "$into" config user.email "redhaven-maintenance[bot]@users.noreply.github.com"
+
+pull_of() { gh api "$repo/pulls?state=open&head=$owner:$1" --jq '.[0] // empty'; }
+
+# Makes a commit with the files of the index on the branch `$1`, whose title is `$2`, unless the
+# branch has them already. The branch keeps what others committed there, and gets all of main.
+push() {
+  local branch=$1 title=$2 tree parents=() head
+  tree=$(git -C "$into" write-tree)
+  if head=$(git -C "$into" rev-parse --quiet --verify "origin/$branch"); then
+    if [ "$(git -C "$into" rev-parse "$head^{tree}")" = "$tree" ] && git -C "$into" merge-base --is-ancestor origin/main "$head"; then return; fi
+    parents=(-p "$head")
+    if ! git -C "$into" merge-base --is-ancestor origin/main "$head"; then parents+=(-p origin/main); fi
+  else
+    parents=(-p origin/main)
+  fi
+  git -C "$into" push --quiet origin "$(git -C "$into" commit-tree "$tree" "${parents[@]}" -m "$title"):refs/heads/$branch"
+}
+
+# Opens the pull request of the branch `$1`, or gives it the title `$2`, the text `$3` and the state
+# `$4`: `draft` or `ready`.
+pull() {
+  local branch=$1 title=$2 body=$3 state=$4 now number
+  now=$(pull_of "$branch")
+  if [ -z "$now" ]; then
+    gh api -X POST "$repo/pulls" -f "title=$title" -f "head=$branch" -f base=main -f "body=$body" \
+      -F "draft=$([ "$state" = draft ] && echo true || echo false)" --jq .html_url
+    return
+  fi
+  number=$(jq .number <<<"$now")
+  gh api -X PATCH "$repo/pulls/$number" -f "title=$title" -f "body=$body" --jq .html_url
+  if [ "$state" = ready ] && [ "$(jq .draft <<<"$now")" = true ]; then gh pr ready "$number" --repo "$owner/$name"; fi
+}
+
+close() {
+  local branch=$1 why=$2 number
+  number=$(pull_of "$branch" | jq -r .number)
+  if [ -n "$number" ]; then
+    gh api -X POST "$repo/issues/$number/comments" -f "body=$why" --silent
+    gh api -X PATCH "$repo/pulls/$number" -f state=closed --silent
+  fi
+  git -C "$into" push --quiet origin --delete "$branch"
+}
+
+# This repository gets only its picture of the graph.
+if [ "$name" = "$home" ]; then
+  cp "$(dirname "$plan")/docs/graph.md" "$into/docs/graph.md"
+  git -C "$into" add -A
+  if ! git -C "$into" diff --cached --quiet; then
+    push maintenance/graph "Bring docs/graph.md up to date"
+    pull maintenance/graph "Bring docs/graph.md up to date" "A \`Cargo.toml\` of a repository changed what depends on what." ready
+  fi
+  exit 0
+fi
+
+# The shared files.
+branch=maintenance/shared-files
+if [ "$(kind_of "$name")" = rust ]; then
+  git -C "$into" checkout --quiet --detach origin/main
+  "$root/scripts/sync" "$name" "$into"
+  git -C "$into" add -A
+  if ! git -C "$into" diff --cached --quiet; then
+    push "$branch" "Bring the shared files up to date"
+    pull "$branch" "Bring the shared files up to date" "$(
+      echo "These files are the same in each Red Haven repository, and \`shared/\` of [$home](https://github.com/$owner/$home) holds the master copies. This pull request brings the copies here up to date."
+      echo
+      git -C "$into" diff --cached --name-status | sed -E 's/^(.*)\t(.*)$/- `\2` (\1)/; s/\(A\)/(new)/; s/\(M\)/(changed)/; s/\(D\)/(no longer shared)/'
+    )" ready
+  elif git -C "$into" rev-parse --quiet --verify "origin/$branch" >/dev/null; then
+    close "$branch" "The shared files are up to date, so nothing is left to change."
+  fi
+  git -C "$into" reset --quiet --hard
+fi
+
+# The upgrade.
+item=$(jq -c --arg name "$name" 'select(.mode == "upgrade") | .items[] | select(.repo == $name)' "$plan")
+result=$out/$name.json
+if [ -n "$item" ] && [ -f "$result" ] && [ "$(jq -r .status "$result")" = passed ] && [ "$(jq -r .tested <<<"$item")" = false ]; then
+  version=$(jq -r .version <<<"$item")
+  branch=maintenance/$(jq -r .kind <<<"$item")-$version
+  if [ "$(jq -r .kind <<<"$item")" = rust ]; then what="Rust $version"; else what="laravel-rust $version"; fi
+  # Another commit on main since the build makes the result old. The next run builds again.
+  if [ "$(git -C "$into" rev-parse origin/main)" = "$(jq -r .main "$result")" ]; then
+    git -C "$into" read-tree --reset origin/main
+    git -C "$into" apply --cached "$out/$name.diff"
+    strange=$(git -C "$into" diff --cached --name-only origin/main | grep -vE '(^|/)Cargo\.(toml|lock)$|\.(rs|md)$|^rust-toolchain\.toml$' || true)
+    [ -z "$strange" ] || fail "An upgrade doesn't change these files, so no pull request gets them: $strange"
+    [ -z "$(git -C "$into" diff --cached --raw origin/main | awk '$2 !~ /^(000000|100644|100755)$/')" ] || fail "The result has a link or a submodule."
+    draft=$(jq -r .draft "$result")
+    pull_body=$(
+      if [ "$(jq '.releases | length' "$result")" -gt 0 ]; then
+        echo "**Merging this publishes:** $(jq -r '.releases | to_entries | map("`\(.key)` \(.value)") | join(", ")' "$result")."
+      else
+        echo "**Merging this publishes nothing.**"
+      fi
+      echo
+      if [ "$draft" = true ]; then
+        echo "This is a draft until the crates that it uses are on crates.io. Until then its CI fails, because it can't get them. The checks passed here with the unreleased crates. After their release, the daily run updates this pull request and marks it as ready."
+        echo
+      fi
+      if [ -s "$out/$name.model.diff" ]; then
+        echo "## Changes by the model"
+        echo
+        echo "The checks failed on $what, and Claude changed these files. The ones in \`tests/\` come first. See whether each still tests the same thing."
+        echo
+        git -C "$into" apply --numstat "$out/$name.model.diff" | awk -F'\t' '{ print ($3 ~ /(^|\/)tests?\// ? 0 : 1) "\t- `" $3 "` (+" $1 ", -" $2 ")" }' | sort | cut -f2
+        echo
+      fi
+      if [ "$(jq -r .kind <<<"$item")" = laravel-rust ]; then
+        notes=$("$root/scripts/notes" "$(jq -r .from <<<"$item")" "$version" --behavioral)
+        if [ -n "$notes" ]; then
+          echo "## Changes in behavior that no build shows"
+          echo
+          echo "The framework's upgrade notes say:"
+          echo
+          sed -E 's/^/> /; s/@/@​/g; s/<!--/< !--/g' <<<"$notes" | head -c 30000
+          echo
+        fi
+      fi
+      echo "## Checks"
+      echo
+      echo "\`scripts/check\` passed in [the daily run]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID)."
+    )
+    push "$branch" "Move to $what"
+    pull "$branch" "Move to $what" "$pull_body" "$([ "$draft" = true ] && echo draft || echo ready)"
+  fi
+fi
+
+# The branches of upgrades that nobody needs now. Without a plan for this repository, nobody knows.
+if ! jq -e --arg name "$name" '.ready | index($name)' "$plan" >/dev/null; then exit 0; fi
+wanted=$(jq -r 'if . == null then "" elif .kind == "canary" then "" else "maintenance/\(.kind)-\(.version)" end' <<<"${item:-null}")
+for branch in $(git -C "$into" for-each-ref --format='%(refname:lstrip=3)' 'refs/remotes/origin/maintenance/laravel-rust-*' 'refs/remotes/origin/maintenance/rust-*'); do
+  if [ "$branch" = "$wanted" ]; then continue; fi
+  # The next version starts from this branch, so it stays until that one has a pull request.
+  if [ -n "$wanted" ] && [ "${branch%-*}" = "${wanted%-*}" ] && [ -z "$(pull_of "$wanted")" ]; then continue; fi
+  close "$branch" "This upgrade is no longer needed${wanted:+, because a newer version replaces it}."
+done

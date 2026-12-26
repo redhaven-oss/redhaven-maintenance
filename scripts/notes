@@ -1,0 +1,19 @@
+#!/usr/bin/env bash
+# Prints the framework's upgrade notes for each version after `$1`, up to `$2`: `scripts/notes 0.5.0
+# 0.6.0`. With `--behavioral`, only the changes that compile without an error. Nothing for a release
+# without notes, such as a patch release.
+set -euo pipefail
+. "$(dirname "$0")/lib"
+
+from=${1:?name the version before the upgrade}
+to=${2:?name the version after it}
+only=${3:-}
+repository=$(jq -r .framework.repository "$config")
+notes=${NOTES:-$(curl -sSf --retry 3 "https://raw.githubusercontent.com/$repository/v$to/docs/upgrade.md")}
+
+awk -v from="$from" -v to="$to" -v only="$only" '
+  function number(version,  part) { split(version, part, "."); return part[1] * 1e6 + part[2] * 1e3 + part[3] }
+  /^## v[0-9]/ { version = substr($2, 2); inside = number(version) > number(from) && number(version) <= number(to); part = 0 }
+  /^### /      { part = /^### Behavioral changes/ }
+  /^(---|<a )/ { next }
+  inside && (only == "" || part || /^## /)' <<<"$notes"

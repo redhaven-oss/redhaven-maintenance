@@ -1,0 +1,12 @@
+#!/usr/bin/env bash
+# Clones each repository of `repos.json` into the folder `$1`, with its tags. Stops at the first one
+# that it can't read, so that no later step takes a missing repository for one without problems.
+set -euo pipefail
+. "$(dirname "$0")/lib"
+
+into=${1:?name the folder for the clones}
+mkdir -p "$into"
+for name in $(jq -r '.repos[].name' "$config"); do
+  git clone --quiet "https://github.com/$owner/$name" "$into/$name" ||
+    fail "Can't read $owner/$name. Check that it exists, and that repos.json has its name."
+done

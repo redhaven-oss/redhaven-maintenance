@@ -1,0 +1,52 @@
+# Helpers of the other scripts. Source it: `. "$(dirname "$0")/lib"`.
+# shellcheck shell=bash
+shopt -s inherit_errexit
+root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
+config=${REPOS_JSON:-$root/repos.json}
+owner=$(jq -r .owner "$config")
+home=$(jq -r .home "$config")
+
+fail() {
+  echo "$*" >&2
+  exit 1
+}
+
+# The names of the repositories of a kind: `repos rust`.
+repos() { jq -r --arg kind "$1" '.repos[] | select(.kind == $kind) | .name' "$config"; }
+
+kind_of() { jq -er --arg name "$1" '.repos[] | select(.name == $name) | .kind' "$config"; }
+
+# The files that a repository owns, one on each line.
+owned_by() {
+  jq -r --arg name "$1" '.owned + (.repos[] | select(.name == $name) | .owned // {}) | keys[]' "$config"
+}
+
+# Each version of a crate on crates.io, as one JSON object on each line. Nothing for an unknown crate.
+versions_of() {
+  local crate=${1,,} path status body
+  case ${#crate} in
+    1) path=1/$crate ;;
+    2) path=2/$crate ;;
+    3) path=3/${crate:0:1}/$crate ;;
+    *) path=${crate:0:2}/${crate:2:2}/$crate ;;
+  esac
+  body=$(curl -sS --retry 3 -w '\n%{http_code}' "https://index.crates.io/$path") || return 1
+  status=${body##*$'\n'}
+  case $status in
+    200) printf '%s\n' "${body%$'\n'*}" ;;
+    404 | 410 | 451) ;;
+    *) fail "crates.io answered $status for $crate." ;;
+  esac
+}
+
+# The newest version of a crate that is no prerelease and isn't yanked.
+newest_of() {
+  versions_of "$1" | jq -r 'select((.yanked | not) and (.vers | test("[-+]") | not)) | .vers' | sort -V | tail -n 1
+}
+
+# Records something for `scripts/report`: `finding issue key title body`. The levels are `urgent`,
+# `issue`, `record`, `waiting` and `try`. See `scripts/report`.
+finding() {
+  jq -nc --arg level "$1" --arg key "$2" --arg title "$3" --arg body "${4:-}" \
+    '{$level, $key, $title, $body}' >>"${FINDINGS:?names the file for the findings}"
+}

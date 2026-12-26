@@ -1,0 +1,33 @@
+#!/usr/bin/env python3
+"""Checks that nobody outside can start a workflow of `$1` that holds a key (test 23 of the design).
+
+This repository is public, so anyone can open a pull request here, and its code runs in the workflows
+that a pull request starts. Those get no secret, no environment and no right to write."""
+
+import pathlib
+import re
+import sys
+
+# Events that anyone can cause, or that run with the rights of main beside code from outside.
+BANNED = ["pull_request_target", "workflow_run", "issue_comment", "issues", "discussion", "discussion_comment", "fork", "watch"]
+problems = []
+for path in sorted(pathlib.Path(sys.argv[1]).glob("*.y*ml")):
+    text = "\n".join(line for line in path.read_text().splitlines() if not re.match(r"\s*#", line))
+    trigger = re.search(r"^[\"']?on[\"']?:(.*(?:\n[ \t]+.*|\n)*)", text, re.M)
+    if not trigger:
+        problems.append(f"{path.name}: no `on:` that this check can read")
+        continue
+    events = set(re.findall(r"^  ([a-z_]+):", trigger[1], re.M)) | set(re.findall(r"[a-z_]+", trigger[1].splitlines()[0]))
+    problems += [f"{path.name}: `{event}` lets others start it with the rights of main" for event in BANNED if event in events]
+    if events & {"pull_request", "pull_request_review"}:
+        for word, found in {
+            "a secret": r"\bsecrets\b",
+            "an environment": r"^\s+environment:",
+            "a right to write": r":\s*(write|write-all)\b",
+        }.items():
+            if re.search(found, text, re.M):
+                problems.append(f"{path.name}: a pull request starts it, and it has {word}")
+        if not re.search(r"^permissions:", text, re.M):
+            problems.append(f"{path.name}: a pull request starts it, and it names no `permissions`")
+print("\n".join(problems))
+sys.exit(bool(problems))
