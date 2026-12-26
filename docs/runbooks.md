@@ -61,7 +61,7 @@ scripts/clone /tmp/redhaven && FINDINGS=/dev/null scripts/watch /tmp/redhaven
 
 **The model's patch held a part of its Claude sign-in.** The patch wasn't used or uploaded, but the model could read what it should not.
 
-1. With a subscription: at <https://claude.ai/settings/claude-code>, revoke the token. If no page offers that, sign out of all devices in the account's settings, and ask Anthropic's support whether that ends the token.
+1. With a subscription: at <https://claude.ai>, open Settings, then Account. Under "Where you're logged in", find the token, and choose "Log out" in its menu. If it isn't there, look under Settings, Claude Code. If you can't tell which one it is, choose "Log out of all devices" under Account. [Anthropic's help](https://support.claude.com/en/articles/10310342-how-do-i-log-out-of-all-active-sessions) says that this ends the tokens of `claude setup-token` too. Make the new token after that, not before.
 2. With the API: in the Claude Console, delete the federation rule. Its tokens end by themselves within an hour.
 3. Turn the model off until you know how it happened: delete the secret in the environment `model`. Breaks then wait for you.
 4. Look at the usage of the account for what you didn't do.

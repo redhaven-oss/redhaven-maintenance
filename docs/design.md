@@ -436,6 +436,6 @@ These came up while writing. They weren't discussed as decisions.
 - That GitHub needs no approval for a file without an owner. Test 9 shows it. If it fails, nothing merges unattended until there is another way.
 - That Renovate knows the age of a Rust release, and that Mend runs it with Rust 1.100. Tests 9 and 11.
 - What a subscription run does when the allowance ends. The documentation doesn't say whether it can use paid extra usage, so turn that off to be sure.
-- How to revoke a Claude subscription token. The runbook can't be finished without it, so this comes before the token is created.
+- Whether a revoked Claude subscription token stops at once. Runbook 4 says how to revoke one.
 - The cost of a model run. None was measured.
 - That the limits of Healthchecks.io's free plan are current. Its own site wasn't reachable, so this comes from its source code and a search result.

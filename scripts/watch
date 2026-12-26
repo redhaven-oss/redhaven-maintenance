@@ -188,5 +188,5 @@ done
 renovate
 if [ "${MODEL_AUTH:-subscription}" = subscription ] && [ -n "${MODEL_TOKEN_ENDS:-}" ] &&
   [ "$(date -d "$MODEL_TOKEN_ENDS" +%s)" -lt $((now + 30 * day)) ]; then
-  finding issue model-token "The Claude token ends on $MODEL_TOKEN_ENDS" "Make a new one with \`claude setup-token\`, as in the README, then set the variable \`MODEL_TOKEN_ENDS\`. Until then a break waits for you."
+  finding issue model-token "The Claude token ends on $MODEL_TOKEN_ENDS" "Delete the secret \`CLAUDE_CODE_OAUTH_TOKEN\` in the environment \`model\`, and run \`scripts/setup\`. Until then a break waits for you."
 fi
