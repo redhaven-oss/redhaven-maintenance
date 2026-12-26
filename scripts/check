@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# The checks that CI runs. Run it before you finish a change. Needs jq, shellcheck and actionlint.
+# The checks that CI runs. Run it before you finish a change. Needs jq, and the tools of
+# `requirements.txt`: pip install -r requirements.txt
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
