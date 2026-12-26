@@ -197,4 +197,8 @@ printf '\n[dependencies]\ntime = { version = "=0.3.34", features = ["parsing"] }
 is "a crate of someone else that fails is not" "$(upgraded outside)" outside
 [[ "$(jq -r .detail "$temp/upgrade/outside.out/demo.json")" == *"time@0.3.34"* ]] || fail "The detail doesn't name time@0.3.34."
 
+# --- scripts/setup --------------------------------------------------------------------------------
+accepts "the setup makes everything once, in order, and shows no key" \
+  env PYTHONDONTWRITEBYTECODE=1 timeout 60 python3 "$root/tests/setup.py"
+
 echo "All tests pass."

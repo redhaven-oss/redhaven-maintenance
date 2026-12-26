@@ -1,0 +1,218 @@
+#!/usr/bin/env python3
+"""Sets up the maintenance, once, on the maintainer's own computer: `scripts/setup`.
+
+It opens each page that needs a click, and does the rest. It is safe to run again: it leaves out each
+step that is done, and Enter skips a step that asks for a key. Each key goes from this script straight
+into GitHub's secrets. It writes none to a file, and prints none. No workflow runs it.
+
+Needs git, cargo, jq and `gh`, with the login of an admin of the organization."""
+
+import datetime
+import getpass
+import http.server
+import json
+import os
+import pathlib
+import secrets
+import shutil
+import subprocess
+import sys
+import tempfile
+import urllib.error
+import urllib.parse
+import urllib.request
+import webbrowser
+
+ROOT = pathlib.Path(__file__).resolve().parent.parent
+CONFIG = json.loads((ROOT / "repos.json").read_text())
+OWNER, HOME = CONFIG["owner"], CONFIG["home"]
+CENTRAL = f"{OWNER}/{HOME}"
+RUST = [repo["name"] for repo in CONFIG["repos"] if repo["kind"] == "rust"]
+ALL = [HOME] + [repo["name"] for repo in CONFIG["repos"]]
+PERMISSIONS = {
+    "contents": "write", "pull_requests": "write", "issues": "write", "workflows": "write",
+    "actions": "read", "vulnerability_alerts": "read", "secret_scanning_alerts": "read",
+}
+
+
+def run(*command, text=None):
+    return subprocess.run(command, input=text, check=True, text=True, stdout=subprocess.PIPE).stdout
+
+
+def names(*command):
+    return {entry["name"] for entry in json.loads(run("gh", *command, "--json", "name"))}
+
+
+def save_secret(name, value, environment):
+    run("gh", "secret", "set", name, "--repo", CENTRAL, "--env", environment, text=value)
+    print(f"Saved {name}.")
+
+
+def save_variable(name, value):
+    run("gh", "variable", "set", name, "--repo", CENTRAL, "--body", value)
+
+
+def show(url):
+    print(f"  {url}")
+    webbrowser.open(url)
+
+
+def ask(prompt):
+    return getpass.getpass(f"{prompt} (hidden, Enter skips): ").strip()
+
+
+def call(url, headers, body=None):
+    """The JSON that an API answers. The script names no person and no project to it."""
+    headers = {"User-Agent": "maintenance-setup", "Content-Type": "application/json", **headers}
+    data = None if body is None else json.dumps(body).encode()
+    try:
+        with urllib.request.urlopen(urllib.request.Request(url, data, headers), timeout=30) as answer:
+            return json.load(answer)
+    except urllib.error.HTTPError as error:
+        sys.exit(f"{url} answers {error.code}: {error.read().decode()[:300]}")
+
+
+def code_of_the_new_app(create_at, manifest):
+    """Shows GitHub's form with everything filled in, and waits for the code that GitHub sends back."""
+    state = secrets.token_urlsafe(16)
+    found = []
+
+    class Page(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            url = urllib.parse.urlparse(self.path)
+            query = urllib.parse.parse_qs(url.query)
+            if url.path == "/done" and query.get("state") == [state] and "code" in query:
+                found.append(query["code"][0])
+                page = "The App exists. Go back to the terminal."
+            elif url.path == "/":
+                value = json.dumps({**manifest, "redirect_url": f"http://127.0.0.1:{self.server.server_port}/done"})
+                value = value.replace("&", "&amp;").replace('"', "&quot;")
+                page = (f'<form method="post" action="{create_at}?state={state}">'
+                        f'<input type="hidden" name="manifest" value="{value}"></form>'
+                        "<script>document.forms[0].submit()</script>")
+            else:
+                return self.send_error(404)
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.end_headers()
+            self.wfile.write(page.encode())
+
+        def log_message(self, *_):
+            pass
+
+    with http.server.HTTPServer(("127.0.0.1", 0), Page) as server:
+        show(f"http://127.0.0.1:{server.server_port}/")
+        while not found:
+            server.handle_request()
+    return found[0]
+
+
+def branch_rules():
+    print("\n== The branch rules, the alerts and the environments")
+    for name in ALL:
+        print(f"-- {name}")
+        subprocess.run([ROOT / "scripts/setup-repo", name], check=True)
+
+
+def healthchecks():
+    print("\n== Healthchecks.io, which writes an email when the daily run stops")
+    if "HEALTHCHECKS_URL" in names("secret", "list", "--repo", CENTRAL, "--env", "bot"):
+        return print("Done already.")
+    print("Sign up or sign in. Then open the project's Settings, and create the API key that reads and writes.")
+    show("https://healthchecks.io/accounts/signup/")
+    if key := ask("API key"):
+        day = 24 * 60 * 60
+        check = call("https://healthchecks.io/api/v3/checks/", {"X-Api-Key": key},
+                     {"name": "Daily maintenance", "timeout": day, "grace": day, "channels": "*", "unique": ["name"]})
+        save_secret("HEALTHCHECKS_URL", check["ping_url"], "bot")
+
+
+def claude():
+    print("\n== Claude's sign-in, on your subscription")
+    if "CLAUDE_CODE_OAUTH_TOKEN" in names("secret", "list", "--repo", CENTRAL, "--env", "model"):
+        return print("Done already.")
+    if shutil.which("claude"):
+        subprocess.run(["claude", "setup-token"], check=False)
+    else:
+        print("Run `claude setup-token` in another terminal.")
+    if token := ask("The token that it shows"):
+        if not token.startswith("sk-ant-oat"):
+            sys.exit("That isn't a token of `claude setup-token`. Run this script again.")
+        save_secret("CLAUDE_CODE_OAUTH_TOKEN", token, "model")
+        save_variable("MODEL_TOKEN_ENDS", str(datetime.date.today() + datetime.timedelta(days=364)))
+
+
+def app():
+    print("\n== The bot's GitHub App")
+    if "APP_CLIENT_ID" in names("variable", "list", "--repo", CENTRAL):
+        return print("Done already.")
+    print("Press the green button on the page that opens.")
+    code = code_of_the_new_app(f"https://github.com/organizations/{OWNER}/settings/apps/new", {
+        "name": HOME, "url": f"https://github.com/{CENTRAL}", "public": False,
+        "hook_attributes": {"url": f"https://github.com/{CENTRAL}", "active": False},
+        "default_permissions": PERMISSIONS, "default_events": [],
+    })
+    made = json.loads(run("gh", "api", "-X", "POST", f"app-manifests/{code}/conversions"))
+    save_secret("APP_PRIVATE_KEY", made["pem"], "bot")
+    # After the other keys, because the daily run starts to work when this variable exists.
+    save_variable("APP_CLIENT_ID", made["client_id"])
+    print(f"Install it: choose \"Only select repositories\", and these: {', '.join(ALL)}.")
+    show(f"https://github.com/organizations/{OWNER}/settings/apps/{made['slug']}/installations")
+    input("Press Enter when it is installed. ")
+
+
+def renovate():
+    print(f"\n== Renovate. Choose the same repositories: {', '.join(ALL)}.")
+    show("https://github.com/apps/renovate/installations/new")
+    input("Press Enter when it is installed. ")
+
+
+def crates():
+    print("\n== Releases without a stored crates.io key")
+    print('Make a token that ends in 7 days, with the one scope "trusted-publishing".')
+    show("https://crates.io/settings/tokens/new")
+    if not (token := ask("Token")):
+        return
+    api = "https://crates.io/api/v1/trusted_publishing/github_configs"
+    with tempfile.TemporaryDirectory() as folder:
+        run(ROOT / "scripts/clone", folder)
+        for name in RUST:
+            manifest = f"{folder}/{name}/Cargo.toml"
+            packages = json.loads(run("cargo", "metadata", "--no-deps", "--format-version", "1", "--manifest-path", manifest))["packages"]
+            for crate in sorted(package["name"] for package in packages if package["publish"] != []):
+                want = {"repository_owner": OWNER, "repository_name": name, "workflow_filename": "release.yml", "environment": "release"}
+                have = call(f"{api}?crate={crate}", {"Authorization": token})["github_configs"]
+                if not any(all(config[key] == value for key, value in want.items()) for config in have):
+                    call(api, {"Authorization": token}, {"github_config": {"crate": crate, **want}})
+                print(f"{crate} takes releases from {name}.")
+    for name in RUST:
+        if "CARGO_REGISTRY_TOKEN" in names("secret", "list", "--repo", f"{OWNER}/{name}"):
+            if input(f"Delete the old CARGO_REGISTRY_TOKEN of {name}? It isn't needed now. [y/N] ") == "y":
+                run("gh", "secret", "delete", "CARGO_REGISTRY_TOKEN", "--repo", f"{OWNER}/{name}")
+    print("Now revoke the old token, and the one that you just made:")
+    show("https://crates.io/settings/tokens")
+
+
+def main():
+    if os.environ.get("GITHUB_ACTIONS"):
+        sys.exit("The maintainer runs this script, not a workflow.")
+    if missing := [tool for tool in ("gh", "git", "jq", "cargo") if not shutil.which(tool)]:
+        sys.exit(f"Install these first: {', '.join(missing)}")
+    if json.loads(run("gh", "api", f"repos/{CENTRAL}"))["private"]:
+        sys.exit(f"Make {CENTRAL} public first. GitHub's free plan protects branches only then.")
+    for step in (branch_rules, healthchecks, claude, renovate, app, crates):
+        step()
+    if "APP_CLIENT_ID" in names("variable", "list", "--repo", CENTRAL):
+        run("gh", "workflow", "run", "daily.yml", "--repo", CENTRAL)
+        print(f"\nThe first run has started: https://github.com/{CENTRAL}/actions/workflows/daily.yml")
+    print("Two things are left: turn off paid extra usage in your Claude account, and turn on the")
+    print("notifications for assigned issues in GitHub's app on your phone.")
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except (KeyboardInterrupt, EOFError):
+        sys.exit("\nStopped. Run it again to go on.")
+    except subprocess.CalledProcessError as error:
+        sys.exit(f"This failed: {' '.join(map(str, error.cmd[:4]))}. Run the script again after you fix it.")
