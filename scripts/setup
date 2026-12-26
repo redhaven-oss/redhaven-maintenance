@@ -134,6 +134,7 @@ def claude():
     print("\n== Claude's sign-in, on your subscription")
     if "CLAUDE_CODE_OAUTH_TOKEN" in names("secret", "list", "--repo", CENTRAL, "--env", "model"):
         return print("Done already.")
+    print("The token shows in this terminal. Leave it out when you copy the output to anyone, or to an AI.")
     if shutil.which("claude"):
         subprocess.run(["claude", "setup-token"], check=False)
     else:
