@@ -174,4 +174,27 @@ finding urgent runbook-3 "Urgent: follow runbook 3" "See runbook 3."
 output=$(reported STATE="$state")
 has "an urgent issue is assigned" "labels[]=urgent -f assignees[]=$(jq -r .maintainer "$config")"
 
+# --- scripts/upgrade: whose code fails -------------------------------------------------------------
+# A new Rust for a small crate. The parsing of `time` 0.3.34 doesn't build with a Rust after 1.79.
+old=$temp/upgrade/demo
+mkdir -p "$old/src" "$old/scripts"
+printf '[package]\nname = "demo"\nversion = "0.1.0"\nedition = "2021"\n' >"$old/Cargo.toml"
+printf '[toolchain]\nchannel = "1.79.0"\n' >"$old/rust-toolchain.toml"
+printf '#!/usr/bin/env bash\necho run >>"$RUNS"\ncargo test\n' >"$old/scripts/check"
+chmod +x "$old/scripts/check"
+echo '#[test] fn sums() { assert_eq!(1 + 1, 3); }' >"$old/src/lib.rs"
+rust=1.101.0
+jq -n --arg version "$rust" '{repo: "demo", kind: "rust", $version, from: "1.79.0", tries: 0, tested: false}' >"$temp/upgrade/item.json"
+upgraded() {
+  (cd "$old" && RUSTUP_TOOLCHAIN=$rust cargo generate-lockfile --quiet && git add -A && git commit --quiet -m "$1")
+  RUNS=$temp/upgrade/$1.runs CLONE_FROM=$temp/upgrade "$root/scripts/upgrade" "$temp/upgrade/item.json" "$temp/upgrade/$1" "$temp/upgrade/$1.out" >/dev/null 2>&1
+  jq -r .status "$temp/upgrade/$1.out/demo.json"
+}
+git init --quiet "$old"
+is "a test of ours that fails is for the model" "$(upgraded ours)" ours
+is "the checks get a second run before that" "$(wc -l <"$temp/upgrade/ours.runs")" 2
+printf '\n[dependencies]\ntime = { version = "=0.3.34", features = ["parsing"] }\n' >>"$old/Cargo.toml"
+is "a crate of someone else that fails is not" "$(upgraded outside)" outside
+[[ "$(jq -r .detail "$temp/upgrade/outside.out/demo.json")" == *"time@0.3.34"* ]] || fail "The detail doesn't name time@0.3.34."
+
 echo "All tests pass."
