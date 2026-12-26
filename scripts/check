@@ -15,7 +15,7 @@ copy=$(mktemp -d)
 trap 'rm -rf "$copy"' EXIT
 mkdir -p "$copy/.github"
 scripts/sync secret-loader "$copy"
-shellcheck --exclude=SC2016 "$copy"/scripts/* "$copy"/.claude/hooks/*
+grep -lE '^#!/usr/bin/env bash' "$copy"/scripts/* "$copy"/.claude/hooks/* | xargs shellcheck --exclude=SC2016
 actionlint "$copy"/.github/workflows/*.yml
 scripts/check-workflows "$copy/.github/workflows"
 

@@ -161,14 +161,18 @@ If the subscription's allowance runs out, the try doesn't count, and the bot tri
 
 ### 8. Trust
 
-**Decision.** Only two kinds of change merge unattended, and only in the Rust repositories: `Cargo.lock` updates of minor and patch versions, and a new version in `rust-toolchain.toml`. Both need every check to pass and 3 days of age. Neither changes what users install.
+**Decision.** A pull request merges unattended when it changes only the versions of other people's packages, or of Rust, and only in the Rust repositories. It needs every check to pass and 3 days of age. The `age` check, `scripts/lock-age`, reads `Cargo.toml`, `Cargo.lock`, `package.json`, `package-lock.json` and `rust-toolchain.toml`, and fails when anything else in them changes.
+
+These still need the maintainer: the framework, our own crates and Spatie, a changed `=` pin, and a breaking version of a crate that our users get, because its types can be in our public API. Such a version is fine unattended in tests, in macros, and in crates that we don't publish.
+
+**This changed after Phase 4.** The first decision was lock files and Rust only. The first day showed that this left most of Renovate's pull requests to the maintainer, one line each.
 
 **Branch rules,** two in each repository:
 
 1. Each change is a pull request and passes all checks. Nobody can bypass this, the maintainer included.
 2. A code owner approves it. The maintainer can bypass this one in a pull request, because GitHub doesn't let authors approve their own.
 
-`CODEOWNERS` starts with `*` and ends with lines that give `Cargo.lock` and `rust-toolchain.toml` no owner.
+`CODEOWNERS` starts with `*` and ends with lines that give those five files no owner.
 
 **One required job.** The branch rules ask for the job `passed`, which needs each other job of the tests, and for `age`. So a new job needs no change of a branch rule.
 
@@ -301,7 +305,7 @@ The current repositories join the same way, secret-loader first.
 | **Model** | Edit a copy of one repository, and run the check command | Reach GitHub, the web, or a key other than its own sign-in |
 | **Patch check** | Reject a patch, or pass it to a pull request | Change a patch so that it passes |
 | **Sync of shared files** | Open a pull request in a repository | Merge it. Change a file that the repository owns |
-| **Renovate** | Open pull requests. Merge `Cargo.lock` and `rust-toolchain.toml` | Touch the framework, `redhaven-*` or `=` pins. Merge anything in evidence-kit |
+| **Renovate** | Open pull requests. Merge the ones that decision 8 allows | Touch the framework, `redhaven-*` or `=` pins. Merge anything in evidence-kit |
 | **Release workflow** | Publish the version on `main`, and tag it | Choose a version. Run build code beside the token |
 | **`scripts/setup-repo`** | Change settings, with the maintainer's login, when the maintainer runs it | Run in a workflow |
 
@@ -346,7 +350,7 @@ Each one runs once in Phase 4, and its result goes into the pull request that ad
 
 **Merging**
 
-9. A pull request that changes only `Cargo.lock` merges with no approval. One that also changes another file doesn't.
+9. A pull request that changes only versions, as decision 8 allows, merges with no approval. One that also changes another file doesn't.
 10. A pull request with a failing check can't merge, for the maintainer either.
 11. The `age` check fails for a lock file with a version from today, and passes for one with versions older than 3 days.
 12. While an urgent issue is open, the `age` check fails in each repository.
@@ -403,7 +407,6 @@ Unattended merges stay off until tests 9 to 12 pass.
 
 These came up while writing. They weren't discussed as decisions.
 
-- **npm lock files need approval.** Tenantry's showcase has the only one. The `age` check reads only Cargo's lock files, so an npm update doesn't merge unattended.
 - **The limit of turns is 100** for each try with the subscription, until a real run shows a better number.
 - **An open urgent issue stops unattended merges** by failing the `age` check, because Renovate, not the bot, does those merges.
 - **Drafts stay red** until Tenantry is released, because their CI can't get a version that isn't published. The central run's own results are in the pull request.

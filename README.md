@@ -7,7 +7,7 @@ Keeps the repositories of [redhaven-oss](https://github.com/redhaven-oss) up to 
 - **An issue here** says what needs the maintainer. An urgent one names a [runbook](docs/runbooks.md). The issue "Status of the maintenance" lists what needs nobody.
 - **If the daily run stops,** Healthchecks.io writes an email.
 
-The maintainer merges each pull request, except the ones that change only `Cargo.lock` or `rust-toolchain.toml`.
+Renovate's pull requests merge by themselves when every check passes, and they change only the versions of other people's packages, or of Rust. The maintainer merges the rest: the framework, our own releases, Spatie, security fixes, Actions, evidence-kit, and a breaking version of a crate that our users get.
 
 | Path | What it holds |
 | --- | --- |
@@ -37,12 +37,4 @@ The daily run skips itself until the App exists. When the Claude token is about 
 
 **To pay by API instead of by subscription,** make a federation rule for this repository and the environment `model` in the Claude Console. Put its numbers in the variables `ANTHROPIC_FEDERATION_RULE_ID`, `ANTHROPIC_ORGANIZATION_ID` and `ANTHROPIC_SERVICE_ACCOUNT_ID`, and set the variable `MODEL_AUTH` to `api`.
 
-**To let lock files and Rust merge without you,** first see tests 9 to 12 of the design pass. Then add this to `packageRules` in `default.json`:
-
-```json
-{
-  "matchManagers": ["cargo", "rust-toolchain"],
-  "matchUpdateTypes": ["lockFileMaintenance", "minor", "patch"],
-  "automerge": true
-}
-```
+**To stop the merges without you,** set `"automerge"` to `false` in `default.json`. An open urgent issue stops them too.
