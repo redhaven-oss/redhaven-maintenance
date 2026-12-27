@@ -2,12 +2,12 @@
 
 Keeps the repositories of [redhaven-oss](https://github.com/redhaven-oss) up to date, without their maintainer where that is safe. [`docs/design.md`](docs/design.md) says what it does and why.
 
-- **Each day,** [the workflow Daily](.github/workflows/daily.yml) looks for a new `laravel-rust`, moves each repository to it in the order in which they depend on each other, tests them together, and opens the pull requests. When our own code fails, Claude gets two tries to fix it.
+- **Each day,** [the workflow Daily](.github/workflows/daily.yml) looks for a new `laravel-rust`, moves each repository to it in the order in which they depend on each other, tests them together, and opens the pull requests. When our own code fails on it, or on an update of Renovate, Claude gets two tries to fix it.
 - **Renovate** updates everything else, by [`default.json`](default.json) and [`node.json`](node.json).
 - **An issue here** says what needs the maintainer. An urgent one names a [runbook](docs/runbooks.md). The issue "Status of the maintenance" lists what needs nobody.
 - **If the daily run stops,** Healthchecks.io writes an email.
 
-Renovate's pull requests merge by themselves when every check passes, and they change only the versions of other people's packages, or of Rust. The maintainer merges the rest: the framework, our own releases, Spatie, security fixes, Actions, evidence-kit, and a breaking version of a crate that our users get.
+Renovate's pull requests merge by themselves when every check passes, and they change only the versions of other people's packages, or of Rust, with the repairs that Claude made to our code. The maintainer merges the rest: the framework, our own releases, Spatie, security fixes, Actions, evidence-kit, a repair of a file that holds rules, and a breaking version of a crate whose types are in our public API.
 
 | Path | What it holds |
 | --- | --- |

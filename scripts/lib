@@ -16,6 +16,11 @@ repos() { jq -r --arg kind "$1" '.repos[] | select(.kind == $kind) | .name' "$co
 
 kind_of() { jq -er --arg name "$1" '.repos[] | select(.name == $name) | .kind' "$config"; }
 
+# What an item of `scripts/plan` moves to, for a sentence.
+what_of() {
+  jq -r --arg owner "$owner" 'if .kind == "repair" then "\"\(.title)\" (\($owner)/\(.repo)#\(.number))" else "laravel-rust \(.version)" end' <<<"$1"
+}
+
 # The files that a repository owns, one on each line.
 owned_by() {
   jq -r --arg name "$1" '.owned + (.repos[] | select(.name == $name) | .owned // {}) | keys[]' "$config"

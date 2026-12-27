@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
-# Moves one repository to another framework or Rust, and tests it:
+# Moves one repository to another framework, or takes a pull request of Renovate, and tests it:
 #   scripts/upgrade item.json work out [model.diff]
-# `item.json` is an item of `scripts/plan`. `work` holds the checkouts, and `out` gets `<repo>.json`,
-# `<repo>.diff` and `<repo>.log`. With `PREPARE=1`, it makes the change and tests nothing. A later repository tests with the crates of an earlier one that
+# `item.json` is an item of `scripts/plan`. `work` holds the checkouts, and `out` gets `<id>.json`,
+# `<id>.diff` and `<id>.log`. With `PREPARE=1`, it makes the change and tests nothing. A later repository tests with the crates of an earlier one that
 # crates.io doesn't have yet. It pushes nothing, and needs no token. The status in the JSON is:
 #   passed      the checks pass, and the diff is ready for a pull request
 #   ours        a package of the repository fails, twice. The model may try.
-#   outside     a crate of someone else fails, or needs the old framework. The next run tries again.
+#   outside     a crate of someone else fails or needs the old framework, or Renovate has to rebase. The next run tries again.
 #   blocked     a person has to decide: an `=` pin, a conflict, or versions that don't fit together
 set -euo pipefail
 . "$(dirname "$0")/lib"
@@ -16,25 +16,31 @@ mkdir -p "${2:?name the folder of the checkouts}" "${3:?name the folder of the r
 work=$(realpath "$2")
 out=$(realpath "$3")
 model=${4:+$(realpath "$4")}
+id=$(jq -r .id <<<"$item")
 name=$(jq -r .repo <<<"$item")
 kind=$(jq -r .kind <<<"$item")
 version=$(jq -r .version <<<"$item")
 branch=maintenance/$kind-$version
-into=$work/$name/src
-log=$out/$name.log
+into=$work/$id/src
+log=$out/$id.log
 releases='{}'
 draft=false
 
 result() {
   git -C "$into" add -A
-  git -C "$into" diff --cached --binary "$main" >"$out/$name.diff"
+  git -C "$into" diff --cached --binary "$main" >"$out/$id.diff"
   jq -n --argjson item "$item" --arg status "$1" --arg detail "$2" --arg branch "$branch" \
     --argjson releases "$releases" --argjson draft "$draft" --arg main "$main" \
-    '$item + {$status, $detail, $branch, $releases, $draft, $main}' >"$out/$name.json"
-  sed -n 1,5p <<<"$name: $1. $2"
+    '{$branch} + $item + {$status, $detail, $releases, $draft, $main}' >"$out/$id.json"
+  sed -n 1,5p <<<"$id: $1. $2"
   exit 0
 }
 commit() { git -C "$into" -c user.name=bot -c user.email=bot@invalid -c commit.gpgsign=false commit --quiet --allow-empty --no-verify -m "$1"; }
+merge() {
+  git -C "$into" -c user.name=bot -c user.email=bot@invalid -c commit.gpgsign=false merge --quiet --no-edit "$1" >>"$log" 2>&1 && return
+  git -C "$into" merge --abort
+  return 1
+}
 # The part of a version that a requirement names: 0.6 of 0.6.1, and 1 of 1.2.3.
 line() { if [[ $1 == 0.* ]]; then cut -d. -f1,2 <<<"$1"; else cut -d. -f1 <<<"$1"; fi; }
 locks() { git -C "$into" ls-files '*Cargo.lock'; }
@@ -49,7 +55,7 @@ require() {
 }
 
 [ ! -e "$into" ] || fail "$into exists. Name a new folder for the checkouts."
-mkdir -p "$work/$name/.cargo"
+mkdir -p "$work/$id/.cargo"
 : >"$log"
 git clone --quiet "${CLONE_FROM:-https://github.com/$owner}/$name" "$into"
 cd "$into"
@@ -60,19 +66,23 @@ git checkout --quiet --detach "$main"
 earlier=$(git for-each-ref --format='%(refname:lstrip=3)' "refs/remotes/origin/maintenance/$kind-*" | sort -V | tail -n 1)
 if [ "$kind" != canary ] && [ -n "$earlier" ]; then
   git checkout --quiet --detach "origin/$earlier"
-  if ! git -c user.name=bot -c user.email=bot@invalid -c commit.gpgsign=false merge --quiet --no-edit "$main" >>"$log" 2>&1; then
-    git merge --abort
+  if ! merge "$main"; then
     result blocked "The branch $earlier conflicts with main. Merge main into it by hand."
   fi
 fi
 
 # Cargo reads this file from the folder above the checkout, so the patches never get into a diff.
-patches=$work/$name/.cargo/config.toml
+patches=$work/$id/.cargo/config.toml
 echo '[patch.crates-io]' >"$patches"
 
-if [ "$kind" = rust ]; then
-  sed -i -E "s/^channel = \".*\"\$/channel = \"$version\"/" rust-toolchain.toml
-  rustup toolchain install >>"$log" 2>&1
+if [ "$kind" = repair ]; then
+  head=$(jq -r .head <<<"$item")
+  git cat-file -e "$head^{commit}" 2>/dev/null || git fetch --quiet origin "$head"
+  git checkout --quiet --detach "$head"
+  if ! merge "$main"; then
+    result outside "It conflicts with main. Renovate rebases it, unless it has a commit of someone else. Then its box \"rebase\" starts it anew."
+  fi
+  if [ -f rust-toolchain.toml ]; then rustup toolchain install >>"$log" 2>&1; fi
 else
   if [ "$kind" = canary ]; then
     # The framework of the canary comes from a clone of its branch, not from crates.io.
@@ -98,7 +108,7 @@ else
 
   # The crates of the other repositories: the version that this run made, or else the newest one.
   packages=$(cargo metadata --no-deps --format-version 1 | jq -r '.packages[].name')
-  others=$(find "$out" -name '*.json' ! -name "$name.json" -exec cat {} + | jq -sc '[.[] | select(.status == "passed" and .releases != {})]')
+  others=$(find "$out" -name '*.json' ! -name "$id.json" -exec cat {} + | jq -sc '[.[] | select(.status == "passed" and .releases != {})]')
   for crate in $(git grep -hoE '^redhaven-[a-z-]+ = ("|\{ version = )' -- '*Cargo.toml' | cut -d' ' -f1 | sort -u); do
     if grep -qxF "$crate" <<<"$packages"; then continue; fi
     made=$(jq -r --arg crate "$crate" 'first(.[].releases[$crate] // empty)' <<<"$others")
@@ -206,11 +216,12 @@ fi
 git add -A
 commit "The part that a script makes"
 if [ -n "$model" ]; then
-  if ! broken=$(MAIN=$main "$root/scripts/patch-check" "$into" "$model" 2>&1); then
+  if ! broken=$(git apply --index "$model" 2>&1); then result ours "The model's patch doesn't apply: $broken"; fi
+  commit "The part of the model"
+  if ! broken=$("$root/shared/scripts/patch-check" HEAD~1 HEAD 2>&1); then
+    git reset --quiet --hard HEAD~1
     result ours "The model's patch breaks a rule, so it isn't used:"$'\n'"$broken"
   fi
-  git apply --index "$model"
-  commit "The part of the model"
 fi
 
 if [ -n "${PREPARE:-}" ]; then result passed "Not tested in this step."; fi
