@@ -88,6 +88,7 @@ version = "1.0.0"
 serde = "1.0"
 base64 = { version = "0.22", features = ["std"] }
 pinned = "=1.2.3"
+redhaven-ranged = ">=0.4, <0.6"
 laravel-rust = "0.5"
 [dev-dependencies]
 syn = "2"
@@ -101,13 +102,14 @@ echo '{"packages": {"": {}, "node_modules/nodemon": {"version": "3.1.9", "resolv
 package() { printf '\n[[package]]\nname = "%s"\nversion = "%s"\nsource = "%s"\n' "$1" "$2" "${3:-registry+https://github.com/rust-lang/crates.io-index}"; }
 { echo 'version = 4'; package serde 1.0.200; package left 1.0.0; } >"$into/Cargo.lock"
 printf '[toolchain]\nchannel = "1.98.0"\nprofile = "minimal"\n' >"$into/rust-toolchain.toml"
+printf 'services:\n  db:\n    image: postgres:17\n  cache:\n    image: redis:7\n' >"$into/compose.yaml"
 git -C "$into" init -q && git -C "$into" add -A && git -C "$into" commit -qm main && git -C "$into" update-ref refs/remotes/origin/main HEAD
 cat >"$temp/age-bin/gh" <<'SH'
 #!/usr/bin/env bash
 case "$*" in
   *labels=urgent*) [ "${URGENT:-0}" != unreadable ] && echo "${URGENT:-0}" ;;
   *reviews*) printf '%s\n' "${REVIEWS:-}" ;;
-  *pulls/1*) echo "${AUTHOR:-renovate[bot]}" ;;
+  *pulls/1*) echo "${AUTHOR:-renovate[bot]} ${BRANCH:-renovate/x}" ;;
 esac
 SH
 chmod +x "$temp/age-bin/gh"
@@ -155,6 +157,24 @@ accepts "a repair of a file of rules, which has an owner" aged "$repair; echo >t
 rejects "a repair beside a version that is too new" "serde 1.0.201 is from 2024" aged OLDEST=2024-01-01T00:00:00Z "$repair"
 rejects "code of someone else" "It changes code, and other opened it" aged AUTHOR=other "$repair"
 accepts "code of the owner" aged AUTHOR=owner "$repair"
+bot="AUTHOR=redhaven-maintenance[bot]"
+upgrade='sed -i "s/^version = .1.0.0./version = \"2.0.0\"/; s/0.5/0.6/" Cargo.toml; package laravel-rust 0.6.0 >>Cargo.lock; echo "// new" >>tests/a.rs'
+accepts "an upgrade of the daily run, with our own release" aged "$bot" OLDEST=2024-01-01T00:00:00Z "$upgrade"
+accepts "an upgrade with the framework's own new crate" aged "$bot" OLDEST=2024-01-01T00:00:00Z "$upgrade; package laravel-vite-rust 0.1.2 >>Cargo.lock"
+rejects "that crate from Renovate, too new" "laravel-vite-rust 0.1.2 is from" aged OLDEST=2024-01-01T00:00:00Z 'package laravel-vite-rust 0.1.2 >>Cargo.lock'
+accepts "one version instead of a range" aged "$bot" 'sed -i "s/^redhaven-ranged = .*/redhaven-ranged = \"0.7\"/" Cargo.toml'
+rejects "a version below the range" "isn't a plain raise" aged "$bot" 'sed -i "s/^redhaven-ranged = .*/redhaven-ranged = \"0.3\"/" Cargo.toml'
+rejects "the same from Renovate" "laravel-rust 0.6.0 needs the owner" aged "$upgrade"
+rejects "an upgrade that lowers our version" "isn't a plain raise" aged "$bot" 'sed -i "s/^version = .1.0.0./version = \"0.9.0\"/" Cargo.toml'
+rejects "an upgrade that changes a feature" "changes more than the versions" aged "$bot" 'sed -i s/std/alloc/ Cargo.toml'
+rejects "an upgrade that drops a test" "These tests disappear: first" aged "$bot" "$upgrade; echo >tests/a.rs"
+rejects "an upgrade with a crate of others that is too new" "serde 1.0.201 is from 2024" aged "$bot" OLDEST=2024-01-01T00:00:00Z "$upgrade; sed -i s/1.0.200/1.0.201/ Cargo.lock"
+accepts "Spatie's crates from Renovate" aged 'package spatie-tags 0.1.0 >>Cargo.lock'
+rejects "Spatie's crates from someone else" "needs the owner" aged AUTHOR=other 'package spatie-tags 0.1.0 >>Cargo.lock'
+accepts "a fix of a known fault, on its first day" aged OLDEST=2024-01-01T00:00:00Z BRANCH=renovate/crate-serde-vulnerability 'sed -i s/1.0.200/1.0.201/ Cargo.lock'
+accepts "a new database server" aged 'sed -i s/:17/:19/ compose.yaml'
+rejects "another image" "more than the versions of official" aged 'sed -i s/postgres:17/other:19/ compose.yaml'
+rejects "an image of someone else" "more than the versions of official" aged 'sed -i s/redis:7/x.io\\/redis:8/ compose.yaml'
 approved() {
   # The commit is known only after it is made, so an approval of any commit is written as HEAD.
   (
@@ -289,7 +309,8 @@ git config --global url."$temp/upgrade/demo/".insteadOf "https://x-access-token:
 cat >"$hub/bin/gh" <<'SH'
 #!/usr/bin/env bash
 case "$*" in
-  *"-X POST"*) printf '%s\n' "$*" >>"$SENT" ;;
+  *"-X POST"* | *"-X PATCH"* | "pr merge"*) printf '%s\n' "$*" >>"$SENT" ;;
+  *renovate*maintenance/laravel-rust-*tsv*) printf '%s\n' "${PULLS:-}" ;;
   *check-runs*jq*tsv*) if [[ "$CHECKS" == *semver* ]]; then printf '7\tsemver\n'; fi ;;
   *check-runs*) printf '%s\n' "$CHECKS" ;;
   *jobs/7/logs) printf '2026-01-01T00:00:00.1Z %s\n' "test a ... ok" "The files differ." "##[error]Exit code 1." "Post job cleanup." ;;
@@ -326,6 +347,11 @@ jq --arg head "$now" '.items[0].head = $head' "$hub/plan.json" >"$hub/later.json
 jq --arg main "$(git -C "$old" rev-parse main)" '.main = $main' "$hub/out/demo-pr1.json" >"$hub/new.json" && mv "$hub/new.json" "$hub/out/demo-pr1.json"
 hubbed "$root/scripts/open" demo "$hub/later.json" "$hub/out" >/dev/null
 is "a repaired branch gets what is new on main" "$(git -C "$old" rev-parse renovate/rust^1 renovate/rust^2)" "$now"$'\n'"$(git -C "$old" rev-parse main)"
+
+merged() { : >"$hub/sent"; hubbed CHECKS="$1" PULLS=$'7\tabc\t'"$2" "$root/scripts/open" demo "$hub/later.json" "$hub/out" >/dev/null && cat "$hub/sent"; }
+is "an upgrade merges when its checks pass" "$(merged success maintenance/laravel-rust-0.5.0)" "pr merge 7 --repo o/demo --squash --auto"
+is "an update of Renovate is Renovate's to merge" "$(merged success renovate/rust)" ""
+[[ "$(merged failure renovate/rust)" == *"PATCH repos/o/demo/pulls/7 "*"daily run 1"* ]] || fail "The age check doesn't run again."
 
 # --- scripts/setup --------------------------------------------------------------------------------
 accepts "the setup makes everything once, in order, and shows no key" \

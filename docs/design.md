@@ -6,7 +6,7 @@ This repository keeps the Red Haven repositories up to date. Scripts find the wo
 
 Two limits come before everything below:
 
-- The system never publishes a crate, merges a version of our own crates, or rotates a key without the maintainer.
+- The system never rotates a key. It publishes a crate without the maintainer only to move it to a new framework.
 - If the system needs regular maintenance itself, the design has failed.
 
 ## Words
@@ -29,7 +29,7 @@ Two limits come before everything below:
                 └─ else, framework branch moved ─► canary (recorded only)
 
   Renovate (hosted by Mend) ──► pull requests for other crates, Actions, images, Rust, lock files
-  each repository's own CI  ──► tests, shared-file check, age check ──► branch rules ──► maintainer merges
+  each repository's own CI  ──► tests, shared-file check, age check ──► branch rules ──► merges by itself
   merge with a new version  ──► that repository's release workflow ──► crates.io
 ```
 
@@ -118,7 +118,7 @@ Without `ignorePresets`, Renovate skips `examples/`. `"ignorePaths": []` doesn't
 
 ### 6. Framework upgrades
 
-**Decision.** The bot upgrades all five repositories together, and the merges go in order. Tenantry's pull request opens ready. The ones that test with Tenantry open as drafts, already tested against the upgraded Tenantry. After Tenantry's release, the bot updates the drafts and marks them ready.
+**Decision.** The bot upgrades all five repositories together, and the merges go in order. Tenantry's pull request opens ready. The ones that test with Tenantry open as drafts, already tested against the upgraded Tenantry. After Tenantry's release, the bot updates the drafts and marks them ready. Each one that is ready merges by itself when its checks pass, by decision 8, and that publishes it.
 
 **Which versions a crate accepts.** Only the newest line, such as 0.6.
 
@@ -169,11 +169,13 @@ If the subscription's allowance runs out, the try doesn't count, and the bot tri
 
 **Decision.** A pull request merges unattended when it changes only the versions of other people's packages, or of Rust, and only in the Rust repositories. It needs every check to pass and 3 days of age. The `age` check, `scripts/lock-age`, reads `Cargo.toml`, `Cargo.lock`, `package.json`, `package-lock.json` and `rust-toolchain.toml`, and fails when anything else in them changes.
 
-A pull request of Renovate may also hold the model's repair of our code. It merges unattended when the patch check passes, unless it changes a file that `CODEOWNERS` lists by path. Those hold rules, so they wait for the maintainer.
+Two more kinds merge on the same terms. The bot's move to a new framework may change the framework's versions and raise our own, which publishes our crates. Renovate may change Spatie's versions, the versions of Docker's official images in a `compose.yaml`, and a version that fixes a known fault, which doesn't wait 3 days.
 
-These still need the maintainer: the framework, our own crates and Spatie, a changed `=` pin, and a breaking version of a crate whose types are in our public API. `scripts/lock-age` finds those: it builds the documentation of each crate that we publish as JSON, and lists the crates that its public items name.
+A pull request of the bot or of Renovate may also hold the model's repair of our code. It merges unattended when the patch check passes, unless it changes a file that `CODEOWNERS` lists by path. Those hold rules, so they wait for the maintainer.
 
-**This changed after Phase 4.** The first decision was lock files and Rust only. The first day showed that this left most of Renovate's pull requests to the maintainer, one line each. The first week showed the same for repairs and for breaking versions that no user sees.
+These still need the maintainer: a release that isn't for a new framework, a changed `=` pin, and a breaking version of a crate whose types are in our public API. `scripts/lock-age` finds those: it builds the documentation of each crate that we publish as JSON, and lists the crates that its public items name.
+
+**This changed after Phase 4.** The first decision was lock files and Rust only. The first day showed that this left most of Renovate's pull requests to the maintainer, one line each. The first week showed the same for repairs and for breaking versions that no user sees. The first framework release showed it for the framework: five pull requests that passed everything, and each waited for the maintainer. They then dropped the rule that nothing publishes without them, for maintenance.
 
 **Branch rules,** two in each repository:
 
@@ -190,9 +192,9 @@ These still need the maintainer: the framework, our own crates and Spatie, a cha
 - adds `allow`, `expect`, `ignore`, or a skip of mutation tests
 - makes an existing test disappear
 
-The model may edit other tests, because Tenantry's move to framework 0.4 needed that. These rules would have accepted that move: no test disappeared, and nothing was silenced. In the framework's pull requests such edits come first, and the maintainer merges those.
+The model may edit other tests, because Tenantry's move to framework 0.4 needed that. These rules would have accepted that move: no test disappeared, and nothing was silenced. The text of a framework's pull request lists such edits first.
 
-**The cost of unattended repairs.** Code that Claude wrote can be on `main` before anyone reads it. It isn't published there: the maintainer still merges each release.
+**The cost of unattended repairs.** Code that Claude wrote can be on crates.io before anyone reads it. A version there can be yanked, but never replaced. What no test covers, users can find first.
 
 **The bot and `AGENTS.md`.** Those files let agents that work at the maintainer's request merge and release their own pull requests. That permission doesn't cover the bot, and doesn't let an agent approve the bot's pull requests. GitHub can't enforce the second part, because agents act as the maintainer. Each `AGENTS.md` will say it.
 
@@ -202,7 +204,7 @@ The model may edit other tests, because Tenantry's move to framework 0.4 needed 
 
 ### 9. Releases
 
-**Decision.** The pull request includes the new version, and merging it publishes. That merge is the maintainer's approval. Every Rust repository works this way, Sourcery included.
+**Decision.** The pull request includes the new version, and merging it publishes. For a move to a new framework it needs no person, by decision 8. Any other release is the maintainer's to merge. Every Rust repository works this way, Sourcery included.
 
 - **Version:** a script chooses it, by the rule in decision 6 and `cargo-semver-checks`.
 - **Pull request, in this order:** the crates and versions it publishes, test edits by the model, behavioral changes, check results.
@@ -225,9 +227,9 @@ The model may edit other tests, because Tenantry's move to framework 0.4 needed 
 
 - **Publishing builds nothing.** The publish job uses `--no-verify`, because the check job already built the package. A build script therefore never runs beside the token.
 - **Age.** New third-party versions wait 3 days. Cargo enforces this for each package of a lock file from Rust 1.100. Rust 1.99 ignored it in a test. The `age` check in CI is what protects unattended merges.
-- **Exceptions to the age.** Security fixes, the framework and Spatie don't wait, and always need approval.
+- **Exceptions to the age.** Security fixes, the framework and Spatie don't wait.
 - **Actions** are pinned to full commits. Their updates come in one pull request a month for each repository.
-- **Untrusted text.** Upgrade notes reach the model as data, and pull requests as quoted text. The worst result is a bad patch, which still meets the patch check and the maintainer.
+- **Untrusted text.** Upgrade notes reach the model as data, and pull requests as quoted text. The worst result is a bad patch, which still meets the patch check and every test.
 
 **Rejected.** A wait of 7 days: Cargo refuses the whole update while a required version is too new, and the framework releases about weekly.
 
@@ -238,7 +240,7 @@ The model may edit other tests, because Tenantry's move to framework 0.4 needed 
 | Level | Events |
 | --- | --- |
 | **Urgent:** an issue here, assigned to the maintainer, which GitHub's app pushes to a phone | A key may be stolen. Malicious code is in use |
-| **Normal:** an issue or pull request | An upgrade is ready. The model gave up. A release failed. Spatie is stuck for 7 days. An `=` pin blocks an upgrade. A crate we ship is vulnerable with no compatible fix. The Claude token ends within 30 days. Anything from the watch list in decision 12 |
+| **Normal:** an issue or pull request | A pull request that passed waits for the maintainer for 7 days. The model gave up. A release failed. Spatie is stuck for 7 days. An `=` pin blocks an upgrade. A crate we ship is vulnerable with no compatible fix. The Claude token ends within 30 days. Anything from the watch list in decision 12 |
 | **Recorded:** the status issue | Canary failures, unmaintained crates, failed third-party updates, an allowance that ran out |
 
 Each problem has one issue, which closes itself when the problem is gone. An urgent one never closes itself. It gets a comment each day until the maintainer closes it.
@@ -331,13 +333,13 @@ The current repositories join the same way, secret-loader first.
 | A bad version is published | The maintainer yanks it and releases a fix. The system does neither |
 | A bad dependency version appears | It waits 3 days. If it is reported as malicious after we used it, that is urgent |
 | A third-party version is too new for Cargo | The whole lock file update waits for the next run |
-| Upgrade notes try to steer the model | It has no key to GitHub and no web. The patch check and the maintainer remain |
-| The model weakens an ordinary test | The checks don't catch this. In a framework's pull request, the maintainer sees the edit first. In a repair of an update, the comment names the file, and the next release is the time to look |
+| Upgrade notes try to steer the model | It has no key to GitHub and no web. The patch check and the tests remain |
+| The model weakens an ordinary test | The checks don't catch this. The pull request names each file, and a release can go out before anyone looks |
 | Someone edits a shared file and its checksum | The central run compares with the master, and opens a pull request |
 | A shared file has a bug | It reaches each repository by pull request, and each one's CI runs first |
 | Mend ends its free plan | Renovate goes quiet, and an issue opens after 30 days. We run it ourselves, with the same rules |
 | The Claude token ends | An issue opens 30 days before. After that, breaks wait for the maintainer |
-| The App's key is stolen | It can open pull requests and push branches. Code on a branch of Renovate can then reach `main`, if it passes every check and drops no test. A file of rules or a release can't. Runbook |
+| The App's key is stolen | It can open pull requests and push branches. Code on a branch of Renovate or of the bot can then reach `main` and crates.io, if it passes every check and drops no test. A file of rules can't. Runbook |
 | A lock file merges just as an urgent issue opens | Possible, because its check already passed. The runbook includes a look at the last merges |
 
 ## Acceptance tests
@@ -411,14 +413,14 @@ Unattended merges stay off until tests 9 to 12 pass.
 - Tenantry, Sourcery: `CONTRIBUTING.md` describes releases by tag.
 - All: `CONTRIBUTING.md` describes the canary, and some say that GitHub enforces nothing.
 
-**The maintainer merges** each pull request that publishes a version, changes a branch rule, or changes a file that holds rules.
+**The maintainer merges** each pull request that publishes a version for another reason than a new framework, changes a branch rule, or changes a file that holds rules.
 
 ## Details to review
 
 These came up while writing. They weren't discussed as decisions.
 
 - **The limit of turns is 100** for each try with the subscription, until a real run shows a better number.
-- **An open urgent issue stops unattended merges** by failing the `age` check, because Renovate, not the bot, does those merges.
+- **An open urgent issue stops unattended merges** by failing the `age` check, because GitHub does those merges, not the bot.
 - **Drafts stay red** until Tenantry is released, because their CI can't get a version that isn't published. The central run's own results are in the pull request.
 
 ## Results of the acceptance tests

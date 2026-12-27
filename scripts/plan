@@ -48,6 +48,7 @@ for name in $order; do
     # A pull request that is ready, and has all of main, was tested by an earlier run. The later
     # repositories still test with its crates. When its CI failed, this run tests it again.
     pull=$(gh api "repos/$owner/$name/pulls?state=open&head=$owner:maintenance/laravel-rust-$newest" --jq '.[0] | select(.draft | not) | .head.sha // empty')
+    [ -z "$pull" ] || finding waiting "upgrade:$name@$newest" "$name: the move to laravel-rust $newest hasn't merged" "Its checks say why, or it changes a file of rules, which needs your approval."
     tested=false
     ci=''
     if [ -n "$pull" ] && git -C "$clones/$name" merge-base --is-ancestor origin/main "$pull" 2>/dev/null; then
@@ -69,8 +70,8 @@ for name in $order; do
       items=$(jq -c --arg repo "$name" --arg version "$change" --argjson number "$number" --arg head "$head" --arg branch "$branch" \
         --arg ci "$(ci_of "$name" "$head")" --arg title "$title" --argjson tries "$(jq --arg key "$name-pr$number@$change" '.tries[$key] // 0' <<<"$state")" \
         '. + [{id: "\($repo)-pr\($number)", $repo, kind: "repair", $version, $tries, tested: false, $number, $head, $branch, $title, $ci}]' <<<"$items")
-    elif grep -qx 'passed success' <<<"$checks" && grep -qx 'age failure' <<<"$checks"; then
-      finding waiting "approval:$name#$number" "$owner/$name#$number waits for your approval" "Its job \`age\` says why."
+    elif grep -qx 'passed success' <<<"$checks"; then
+      finding waiting "approval:$name#$number" "$owner/$name#$number waits for your approval" "Its job \`age\` says why. If that passed, it changes a file of rules."
     fi
   done <<<"$pulls"
 done

@@ -12,7 +12,7 @@ scripts/clone /tmp/redhaven && FINDINGS=/dev/null scripts/watch /tmp/redhaven
 **To finish any runbook:**
 
 1. If you dealt with a version or a report that will stay visible, add the name that `scripts/watch` printed to `handled` in `repos.json`. Otherwise the next run opens the issue again.
-2. Look at what merged without you since the problem began: `gh pr list --repo redhaven-oss/<name> --state merged --search "author:app/renovate"`.
+2. Look at what merged without you since the problem began: `gh pr list --repo redhaven-oss/<name> --state merged --search "author:app/renovate"`, and the same with `author:app/redhaven-maintenance`, whose merges also publish.
 3. Close the issue.
 
 ## Runbook 1

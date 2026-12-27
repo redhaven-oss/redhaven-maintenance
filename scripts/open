@@ -180,6 +180,21 @@ if [ -n "$item" ] && [ -f "$result" ] && [ "$(jq -r .status "$result")" = passed
   fi
 fi
 
+# An upgrade merges by itself when its checks pass, which publishes our crates. Renovate asks for that
+# on its own. The answer of `age` changes with the days, and a new text runs it again.
+while IFS=$'\t' read -r number head branch; do
+  [ -n "$number" ] || continue
+  if [[ "$branch" == maintenance/* ]]; then
+    gh pr merge "$number" --repo "$owner/$name" --squash --auto || echo "::warning::$name#$number can't merge by itself."
+  fi
+  if [ "$(gh api "$repo/commits/$head/check-runs?check_name=age" --jq '.check_runs[0].conclusion')" = failure ]; then
+    body=$(gh api "$repo/pulls/$number" --jq .body | sed '/^<!-- daily run [0-9]* -->$/d')
+    gh api -X PATCH "$repo/pulls/$number" -f "body=$body"$'\n'"<!-- daily run $GITHUB_RUN_ID -->" --silent
+  fi
+done < <(gh api "$repo/pulls?state=open&per_page=100" --jq '.[] | select(.draft | not)
+  | select(.user.login == "renovate[bot]" or (.user.login == "redhaven-maintenance[bot]" and (.head.ref | startswith("maintenance/laravel-rust-"))))
+  | [.number, .head.sha, .head.ref] | @tsv')
+
 # The branches of upgrades that nobody needs now. Without a plan for this repository, nobody knows.
 if ! jq -e --arg name "$name" '.ready | index($name)' "$plan" >/dev/null; then exit 0; fi
 wanted=$(jq -r 'if . == null then "" elif .kind == "canary" then "" else "maintenance/laravel-rust-\(.version)" end' <<<"${item:-null}")

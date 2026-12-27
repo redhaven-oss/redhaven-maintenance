@@ -8,13 +8,13 @@
   "minimumReleaseAgePackageManagerSync": true,
   "internalChecksFilter": "strict",
   "platformAutomerge": true,
-  "vulnerabilityAlerts": { "minimumReleaseAge": null, "automerge": false },
+  "vulnerabilityAlerts": { "minimumReleaseAge": null, "automerge": true },
   "lockFileMaintenance": { "enabled": true, "schedule": ["before 6am on monday"] },
   "cargo": { "rangeStrategy": "replace" },
   "packageRules": [
     {
       "description": "These merge without the owner when every check passes. CI's `age` job holds back the ones that need the owner, and an approval merges those.",
-      "matchManagers": ["cargo", "rust-toolchain", "npm"],
+      "matchManagers": ["cargo", "rust-toolchain", "npm", "docker-compose"],
       "automerge": true
     },
     {
