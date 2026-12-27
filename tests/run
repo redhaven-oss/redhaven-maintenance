@@ -311,6 +311,7 @@ cat >"$hub/bin/gh" <<'SH'
 case "$*" in
   *"-X POST"* | *"-X PATCH"* | "pr merge"*) printf '%s\n' "$*" >>"$SENT" ;;
   *renovate*maintenance/laravel-rust-*tsv*) printf '%s\n' "${PULLS:-}" ;;
+  *'pulls/7 --jq .body') echo "${BODY:-}" ;;
   *check-runs*jq*tsv*) if [[ "$CHECKS" == *semver* ]]; then printf '7\tsemver\n'; fi ;;
   *check-runs*) printf '%s\n' "$CHECKS" ;;
   *jobs/7/logs) printf '2026-01-01T00:00:00.1Z %s\n' "test a ... ok" "The files differ." "##[error]Exit code 1." "Post job cleanup." ;;
@@ -348,9 +349,12 @@ jq --arg main "$(git -C "$old" rev-parse main)" '.main = $main' "$hub/out/demo-p
 hubbed "$root/scripts/open" demo "$hub/later.json" "$hub/out" >/dev/null
 is "a repaired branch gets what is new on main" "$(git -C "$old" rev-parse renovate/rust^1 renovate/rust^2)" "$now"$'\n'"$(git -C "$old" rev-parse main)"
 
-merged() { : >"$hub/sent"; hubbed CHECKS="$1" PULLS=$'7\tabc\t'"$2" "$root/scripts/open" demo "$hub/later.json" "$hub/out" >/dev/null && cat "$hub/sent"; }
+merged() { : >"$hub/sent"; hubbed CHECKS="$1" PULLS=$'7\t'"$now"$'\t'"$2" "$root/scripts/open" demo "$hub/later.json" "$hub/out" >/dev/null && cat "$hub/sent"; }
 is "an upgrade merges when its checks pass" "$(merged success maintenance/laravel-rust-0.5.0)" "pr merge 7 --repo o/demo --squash --auto"
 is "an update of Renovate is Renovate's to merge" "$(merged success renovate/rust)" ""
+conflict=$(cd "$old" && git checkout --quiet -B clash "$now" && echo theirs >new.md && git add new.md && git commit --quiet -m clash --author 'redhaven-maintenance[bot] <b@invalid>' && git rev-parse HEAD && git checkout --quiet main)
+: >"$hub/sent"; hubbed CHECKS=success BODY='- [ ] <!-- rebase-check -->x' PULLS=$'7\t'"$conflict"$'\trenovate/rust' "$root/scripts/open" demo "$hub/later.json" "$hub/out" >/dev/null
+[[ "$(cat "$hub/sent")" == *"- [x] <!-- rebase-check -->x"* ]] || fail "Renovate isn't told to start a repair again that conflicts with main."
 [[ "$(merged failure renovate/rust)" == *"PATCH repos/o/demo/pulls/7 "*"daily run 1"* ]] || fail "The age check doesn't run again."
 
 # --- scripts/merge -----------------------------------------------------------------------------------
