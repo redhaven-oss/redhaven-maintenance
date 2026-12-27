@@ -144,7 +144,8 @@ schedules() {
     if [ "$(git -C "$into" log --diff-filter=A --format=%ct -- "$file" | tail -n 1)" -gt $((now - days * day)) ]; then continue; fi
     if [ $((now - at)) -gt $((days * day)) ]; then
       finding issue "schedule:$name:$file" "$name: $(basename "$file") is late" "It ran last more than $days days ago, and its schedule is \`$cron\`."
-    elif [ "$conclusion" = failure ]; then
+    elif [ "$conclusion" = failure ] && [ "$(gh api "repos/$owner/$name/actions/workflows/$(basename "$file")/runs?branch=main&status=success&per_page=1" \
+      --jq '.workflow_runs[0].created_at // "1970-01-01T00:00:00Z" | fromdate')" -lt "$at" ]; then # No later run by hand passed.
       finding issue "run:$name:$file" "$name: the scheduled $(basename "$file") failed" "$url"
     fi
   done

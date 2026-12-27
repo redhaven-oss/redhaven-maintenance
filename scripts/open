@@ -187,6 +187,13 @@ while IFS=$'\t' read -r number head branch; do
   if [[ "$branch" == maintenance/* ]]; then
     gh pr merge "$number" --repo "$owner/$name" --squash --auto || echo "::warning::$name#$number can't merge by itself."
   fi
+  # Renovate leaves a branch with a repair alone, also when it conflicts with main, until its box is ticked.
+  if [[ "$branch" == renovate/* ]] && [ "$(git -C "$into" log -1 --format=%an "$head")" = "redhaven-maintenance[bot]" ] &&
+    ! git -C "$into" merge-tree --write-tree origin/main "$head" >/dev/null; then
+    body=$(gh api "$repo/pulls/$number" --jq .body | sed 's/- \[ \] <!-- rebase-check -->/- [x] <!-- rebase-check -->/')
+    gh api -X PATCH "$repo/pulls/$number" -f "body=$body" --silent
+    continue
+  fi
   if [ "$(gh api "$repo/commits/$head/check-runs?check_name=age" --jq '.check_runs[0].conclusion')" = failure ]; then
     body=$(gh api "$repo/pulls/$number" --jq .body | sed '/^<!-- daily run [0-9]* -->$/d')
     gh api -X PATCH "$repo/pulls/$number" -f "body=$body"$'\n'"<!-- daily run $GITHUB_RUN_ID -->" --silent
