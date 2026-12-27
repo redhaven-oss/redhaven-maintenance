@@ -1,6 +1,6 @@
 {
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
-  "description": "Renovate for evidence-kit. Nothing merges there without the maintainer, because its README installs from main.",
+  "description": "Renovate for evidence-kit. `scripts/merge` merges what changes only versions, once its checks pass.",
   "extends": [
     "config:recommended",
     "helpers:pinGitHubActionDigests",

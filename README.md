@@ -7,7 +7,7 @@ Keeps the repositories of [redhaven-oss](https://github.com/redhaven-oss) up to 
 - **An issue here** says what needs the maintainer. An urgent one names a [runbook](docs/runbooks.md). The issue "Status of the maintenance" lists what needs nobody.
 - **If the daily run stops,** Healthchecks.io writes an email.
 
-These merge by themselves when every check passes, with the repairs that Claude made to our code: a move to a new `laravel-rust`, which also publishes our crates, and new versions of other people's packages, of Rust, and of the databases in a `compose.yaml`. The maintainer merges the rest: their own releases, Actions, evidence-kit, a repair of a file that holds rules, and a breaking version of a crate whose types are in our public API.
+These merge by themselves when every check passes, with the repairs that Claude made to our code: a move to a new `laravel-rust`, which also publishes our crates, and new versions of other people's packages, of Rust, of Actions and of database images. So do the copies of `shared/`. The maintainer merges the rest: their own releases, a repair of a file that holds rules, and a breaking version of a crate whose types are in our public API.
 
 | Path | What it holds |
 | --- | --- |

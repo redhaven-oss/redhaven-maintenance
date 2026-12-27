@@ -2,6 +2,7 @@
   "owner": "redhaven-oss",
   "home": "redhaven-maintenance",
   "maintainer": "therecluse26",
+  "app": 6400170,
   "framework": {
     "repository": "laravel/rust-framework",
     "branch": "0.x",

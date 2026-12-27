@@ -1,0 +1,142 @@
+#!/usr/bin/env python3
+"""Merges the routine pull requests of one repository that change a file with an owner, once their checks
+pass: `scripts/merge sourcery`. The others merge by themselves, because `shared/scripts/lock-age` judges
+them in the repository. These change the checks and the workflows, so nothing in the pull request may
+judge them. This does, from here:
+
+- The bot's copies of `shared/`, and its picture of the graph: the result is what the scripts here make.
+- Renovate's updates that change nothing but versions: of Actions, whose commit is the one of the tag, of
+  Docker's official images, and of packages. Each is at least 3 days old.
+
+Any other waits for the owner. The branch rule `Owner` lets the bot do this, and `Checks` lets nobody
+merge past a check. It has the App's token in `GH_TOKEN`, and runs no code of the repository."""
+
+import importlib.machinery
+import importlib.util
+import json
+import os
+import pathlib
+import re
+import subprocess
+import sys
+import tempfile
+
+ROOT = pathlib.Path(__file__).resolve().parent.parent
+CONFIG = json.loads(pathlib.Path(os.environ.get("REPOS_JSON") or ROOT / "repos.json").read_text())
+OWNER, HOME = CONFIG["owner"], CONFIG["home"]
+
+loader = importlib.machinery.SourceFileLoader("lock_age", str(ROOT / "shared/scripts/lock-age"))
+sys.dont_write_bytecode = True
+age = importlib.util.module_from_spec(importlib.util.spec_from_loader("lock_age", loader))
+loader.exec_module(age)
+
+ACTION = re.compile(r"(\s*(?:- )?uses: )([\w.-]+/[\w./-]+)@(\S+)(?: # (v?[\d.]+))?")
+IMAGE = re.compile(r"(\s*image: [\w.-]+):(\d+(?:\.\d+){0,2})")
+PIP = re.compile(r"([\w.-]+)==([\d.]+)")
+CAPTURE = re.compile(r'(export const OPEN_CAPTURE_COMMIT = ")([0-9a-f]{40})";')
+
+
+def gh(*arguments):
+    return subprocess.run(["gh", "api", *arguments], check=True, text=True, stdout=subprocess.PIPE).stdout
+
+
+def commit(repository, name):
+    """The commit that a tag or a branch names, and why it is too new, if it is."""
+    found = json.loads(gh(f"repos/{repository}/commits/{name}"))
+    when = found["commit"]["committer"]["date"]
+    return found["sha"], f"{repository} {name} is from {when}." if when > age.OLDEST else None
+
+
+def line(path, before, after, text):
+    """Why a changed line of a file is more than a new version, or None."""
+    for shape in (ACTION, IMAGE, PIP, CAPTURE):
+        old, new = shape.fullmatch(before), shape.fullmatch(after)
+        if not old or not new or old[1] != new[1]:
+            continue
+        if shape is ACTION and old[2] == new[2] and re.fullmatch("[0-9a-f]{40}", new[3]) and new[4]:
+            sha, why = commit("/".join(new[2].split("/")[:2]), new[4])
+            return why if sha == new[3] else f"{path}: {new[3]} isn't {new[4]} of {new[2]}."
+        if shape is IMAGE and age.number(new[2]) >= age.number(old[2]):
+            return None
+        if shape is PIP:
+            return None  # Renovate waits 3 days, and only the checks run these.
+        if shape is CAPTURE:
+            repository = re.search(r'"https://github\.com/([\w.-]+/[\w.-]+?)(?:\.git)?"', text)[1]
+            if json.loads(gh(f"repos/{repository}/compare/main...{new[2]}"))["status"] not in ("identical", "behind"):
+                return f"{path}: {new[2]} isn't on the main branch of {repository}."
+            return commit(repository, new[2])[1]
+    return f"{path} changes more than versions: {after.strip()[:100]}"
+
+
+def renovate(git, base, head):
+    """Why the owner has to look at a pull request of Renovate."""
+    for entry in git("diff", "--no-renames", "--raw", base, head).splitlines():
+        (old_mode, new_mode, _, _, status), path = entry[1:].split("\t")[0].split(), entry.split("\t")[1]
+        if status != "M" or old_mode != new_mode:
+            yield f"{path} is new, gone or another kind of file."
+            continue
+        before, after = git("show", f"{base}:{path}"), git("show", f"{head}:{path}")
+        if reader := age.READERS.get(os.path.basename(path)):
+            for found in set(reader(path, before, after)):
+                yield f"{found[1]} {found[2]} is a breaking version." if found[0] == "breaking" else age.judge(found)
+            continue
+        old, new = before.split("\n"), after.split("\n")
+        if len(old) != len(new):
+            yield f"{path} has more or fewer lines."
+            continue
+        for was, now in zip(old, new):
+            if was != now:
+                yield line(path, was, now, after)
+
+
+def bot(git, folder, name, branch, base, head):
+    """Why the owner has to look at a pull request of the bot."""
+    if name == HOME and branch == "maintenance/graph":
+        if git("diff", "--name-only", base, head).split() != ["docs/graph.md"]:
+            yield "It changes more than the picture of the graph."
+    elif branch == "maintenance/shared-files":
+        merged = git("merge-tree", "--write-tree", "origin/main", head).split()[0]
+        git("checkout", "--quiet", "--detach", "origin/main")
+        subprocess.run([ROOT / "scripts/sync", name, folder], check=True, stdout=subprocess.DEVNULL)
+        git("add", "--all")
+        if git("write-tree").strip() != merged:
+            yield "It isn't what `shared/` holds now. The next run brings it up to date."
+        git("reset", "--quiet", "--hard")
+    else:
+        yield "It merges by itself."
+
+
+def main():
+    name = sys.argv[1]
+    repo = f"repos/{OWNER}/{name}"
+    if json.loads(gh(f"repos/{OWNER}/{HOME}/issues?labels=urgent&state=open")):
+        return print("An urgent issue is open, so nothing merges.")
+    rust = any(entry["name"] == name and entry["kind"] == "rust" for entry in CONFIG["repos"])
+    with tempfile.TemporaryDirectory() as folder:
+        subprocess.run(["git", "clone", "--quiet", f"https://x-access-token:{os.environ['GH_TOKEN']}@github.com/{OWNER}/{name}", folder], check=True)
+
+        def git(*arguments):
+            return subprocess.run(["git", "-C", folder, *arguments], check=True, text=True, stdout=subprocess.PIPE).stdout
+
+        for pull in json.loads(gh(f"{repo}/pulls?state=open&per_page=100")):
+            number, author, branch, head = pull["number"], pull["user"]["login"], pull["head"]["ref"], pull["head"]["sha"]
+            if author not in (age.BOT, age.RENOVATE) or pull["draft"]:
+                continue
+            runs = json.loads(gh(f"{repo}/commits/{head}/check-runs?per_page=100"))["check_runs"]
+            good = {run["name"] for run in runs if run["conclusion"] == "success" and run["app"]["slug"] == "github-actions"}
+            if not good >= ({"passed", "age"} if rust else {"passed"}):
+                continue
+            age.author = author
+            try:
+                base = git("merge-base", "origin/main", head).strip()
+                why = [*filter(None, renovate(git, base, head) if author == age.RENOVATE else bot(git, folder, name, branch, base, head))]
+                if not why:
+                    gh("-X", "PUT", f"{repo}/pulls/{number}/merge", "-f", f"sha={head}", "-f", "merge_method=squash")
+                    git("fetch", "--quiet", "origin")
+            except (subprocess.CalledProcessError, ValueError, KeyError, TypeError, AttributeError, IndexError) as error:
+                why = [f"It can't be merged or judged: {error}"]
+            print(f"{name}#{number}:", " ".join(why) or "merged.")
+
+
+if __name__ == "__main__":
+    main()
