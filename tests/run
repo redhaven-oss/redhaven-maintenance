@@ -250,7 +250,7 @@ upgraded() {
   (
     cd "$old" && git checkout --quiet -B main && RUSTUP_TOOLCHAIN=$rust cargo generate-lockfile --quiet && git add -A && git commit --quiet --allow-empty -m "$1"
     git checkout --quiet -B renovate/rust && sed -i "s/1.79.0/$rust/" rust-toolchain.toml && git commit --quiet -am "$1" && git checkout --quiet main
-    jq -n --arg head "$(git rev-parse renovate/rust)" '{id: "demo-pr1", repo: "demo", kind: "repair", version: "a1", tries: 0, tested: false, number: 1, $head, branch: "renovate/rust", title: "Update Rust"}' >"$temp/upgrade/item.json"
+    jq -n --arg head "$(git rev-parse renovate/rust)" '{id: "demo-pr1", repo: "demo", kind: "repair", version: "a1", tries: 0, tested: false, number: 1, $head, branch: "renovate/rust", title: "Update Rust", ci: (env.CI_SAYS // "")}' >"$temp/upgrade/item.json"
   )
   RUNS=$temp/upgrade/$1.runs CLONE_FROM=$temp/upgrade "$root/scripts/upgrade" "$temp/upgrade/item.json" "$temp/upgrade/$1" "$temp/upgrade/$1.out" "${@:2}" >/dev/null 2>&1
   jq -r .status "$temp/upgrade/$1.out/demo-pr1.json"
@@ -262,6 +262,11 @@ fix() { (cd "$old" && sed -i "$1" src/lib.rs && git diff && git checkout --quiet
 fix 's/, 3/, 2/' >"$temp/upgrade/good.diff"
 fix 's/.*/#[test] #[ignore] fn sums() {}/' >"$temp/upgrade/bad.diff"
 is "a good patch of the model is used" "$(upgraded good "$temp/upgrade/good.diff")" passed
+is "a good patch goes to CI, which failed before" "$(CI_SAYS="The files differ." upgraded again "$temp/upgrade/good.diff")" passed
+sed -i 's/, 3/, 2/' "$old/src/lib.rs"
+is "a failure of CI alone is for the model" "$(CI_SAYS="The files differ." upgraded ci)" ours
+[[ "$(jq -r .detail "$temp/upgrade/ci.out/demo-pr1.json")" == *"The files differ."* ]] || fail "The detail doesn't say what CI said."
+sed -i 's/, 2/, 3/' "$old/src/lib.rs"
 is "a patch that breaks a rule isn't" "$(upgraded bad "$temp/upgrade/bad.diff")" ours
 [[ "$(jq -r .detail "$temp/upgrade/bad.out/demo-pr1.json")" == *"breaks a rule"* ]] || fail "The detail doesn't name the rule."
 printf '\n[dependencies]\ntime = { version = "=0.3.34", features = ["parsing"] }\n' >>"$old/Cargo.toml"
@@ -282,7 +287,9 @@ cat >"$hub/bin/gh" <<'SH'
 #!/usr/bin/env bash
 case "$*" in
   *"-X POST"*) printf '%s\n' "$*" >>"$SENT" ;;
+  *check-runs*jq*tsv*) if [[ "$CHECKS" == *semver* ]]; then printf '7\tsemver\n'; fi ;;
   *check-runs*) printf '%s\n' "$CHECKS" ;;
+  *jobs/7/logs) printf '2026-01-01T00:00:00.1Z %s\n' "test a ... ok" "The files differ." "##[error]Exit code 1." "Post job cleanup." ;;
   *'pulls?state=open&per_page'*) printf '1\t%s\trenovate/rust\tUpdate Rust\n' "$(git -C "$DEMO" rev-parse renovate/rust)" ;;
 esac
 SH
@@ -295,6 +302,8 @@ planned 'passed failure' '{"tries": {}}' >"$hub/plan.json"
 is "an update that fails is for a repair" "$(jq -r '"\(.mode) \(.items[] | "\(.id) \(.kind) \(.tries)")"' "$hub/plan.json")" "upgrade demo-pr1 repair 0"
 key=demo-pr1@$(jq -r '.items[0].version' "$hub/plan.json")
 is "its tries count" "$(planned 'passed failure' "{\"tries\": {\"$key\": 1}}" | jq '.items[0].tries')" 1
+planned $'passed failure\nsemver failure' '{"tries": {}}' | jq '.items[0] | .version = "a1"' >"$hub/ci.json"
+is "it gets what the jobs of CI said" "$(jq -r .ci "$hub/ci.json")" $'== The job "semver"\nThe files differ.\n##[error]Exit code 1.'
 is "an update that waits for the owner is no repair" "$(planned $'passed success\nage failure' '{"tries": {}}' | jq -r .mode)" canary
 [[ "$(cat "$hub/findings")" == *"o/demo#1 waits for your approval"* ]] || fail "Nobody hears that the pull request waits."
 
@@ -308,6 +317,12 @@ is "the repair goes on Renovate's branch" "$(git -C "$old" rev-parse renovate/ru
 now=$(git -C "$old" rev-parse renovate/rust)
 hubbed "$root/scripts/open" demo "$hub/plan.json" "$hub/out" >/dev/null
 is "a branch that changed since gets nothing" "$(git -C "$old" rev-parse renovate/rust)" "$now"
+(cd "$old" && git checkout --quiet main && echo new >new.md && git add new.md && git commit --quiet -m new)
+rm "$hub/out/demo-pr1.model.diff"
+jq --arg head "$now" '.items[0].head = $head' "$hub/plan.json" >"$hub/later.json"
+jq --arg main "$(git -C "$old" rev-parse main)" '.main = $main' "$hub/out/demo-pr1.json" >"$hub/new.json" && mv "$hub/new.json" "$hub/out/demo-pr1.json"
+hubbed "$root/scripts/open" demo "$hub/later.json" "$hub/out" >/dev/null
+is "a repaired branch gets what is new on main" "$(git -C "$old" rev-parse renovate/rust^1 renovate/rust^2)" "$now"$'\n'"$(git -C "$old" rev-parse main)"
 
 # --- scripts/setup --------------------------------------------------------------------------------
 accepts "the setup makes everything once, in order, and shows no key" \

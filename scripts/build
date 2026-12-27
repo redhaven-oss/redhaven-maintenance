@@ -57,7 +57,7 @@ while read -r item; do
   fi
   case $status in
     passed)
-      # shortcut: nobody runs the failed job again. Do it here when chance fails a job often.
+      # A failure without a job that names it, such as a run that someone stopped.
       if [ "$(jq -r .kind <<<"$item")" = repair ]; then finding waiting "ci:$id@$version" "$name passes scripts/check with $what, but not its CI" ""; fi
       ;;
     outside) finding waiting "wait:$id@$version" "$name waits for something else before $what" "$(quoted "$detail")" ;;

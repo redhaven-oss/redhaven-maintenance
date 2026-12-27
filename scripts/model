@@ -58,6 +58,7 @@ prompt=$(
 $now A script already changed the versions. The checks fail in the repository's own code. Change that code so that the checks pass, with the smallest change that keeps what each public function and each test means.
 
 - Run \`/opt/try/check\` to see whether they pass. It is the only command that you can run. It takes some minutes.
+- When the error below comes from jobs of CI, that command passes already and can't show the failure. The jobs are in \`.github/workflows\`. If only chance made a job fail, change nothing.
 - Change only \`.rs\` and \`.md\` files. A script rejects a patch with any other file.
 - A file that \`.github/CODEOWNERS\` lists by its path holds rules. Change one only when nothing else can fix the checks, and never so that it finds less. The maintainer then reads the patch.
 - Don't remove, rename or skip a test, and don't add an attribute such as \`allow\`, \`expect\`, \`ignore\` or \`cfg\`. A script rejects this too. Change a test only when the new version changed what is right.
