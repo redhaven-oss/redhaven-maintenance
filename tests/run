@@ -204,7 +204,8 @@ reported() {
   env PATH="$temp/bin:$PATH" DRY_RUN=1 TODAY=2026-02-10 ISSUES="$temp/issues" "$@" "$root/scripts/report" "$temp/findings" |
     sed -E 's/^(-X [A-Z]+) repos\/[^ /]+\/[^ /]+\//\1 /'
 }
-{ issue 1 gone '["maintenance"]'; issue 2 stays '["maintenance"]'; issue 3 runbook-1 '["maintenance", "urgent"]'; issue 4 fake '["maintenance"]' User; } | jq -s . >"$temp/issues"
+{ issue 1 gone '["maintenance"]'; issue 2 stays '["maintenance"]'; issue 3 runbook-1 '["maintenance", "urgent"]'; issue 4 fake '["maintenance"]' User
+  issue 5 status '["maintenance"]' | jq -c '.body += "\n<!-- state: {} -->"'; } | jq -s . >"$temp/issues"
 export FINDINGS=$temp/findings
 : >"$FINDINGS"
 finding issue stays "It stays"
@@ -219,6 +220,8 @@ has() { grep -qF -- "$2" <<<"$output" || fail "The report lacks: $1"$'\n'"$outpu
 lacks() { if grep -qF -- "$2" <<<"$output"; then fail "The report has: $1"$'\n'"$output"; fi; echo "ok: $1"; }
 has "a problem that is gone closes" "-X PATCH issues/1 -f state=closed"
 lacks "a problem that stays is left alone" "issues/2"
+has "the status issue gets the new text" "-X PATCH issues/5 -f body="
+lacks "the status issue never closes, because it holds the state" "-X PATCH issues/5 -f state=closed"
 has "an urgent issue gets a comment" "-X POST issues/3/comments"
 lacks "an urgent issue never closes" "-X PATCH issues/3"
 has "a marker that someone copied counts for nothing" "title=Someone copied the marker"

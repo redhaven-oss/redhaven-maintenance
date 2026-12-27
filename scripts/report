@@ -78,7 +78,7 @@ while IFS=$'\t' read -r number urgent key; do
     change -X POST "$repo/issues/$number/comments" -f "body=The run of $today no longer finds this problem."
     change -X PATCH "$repo/issues/$number" -f state=closed
   fi
-done < <(jq -r '.[] | [.number, .urgent, (.body | capture("<!-- key: (?<key>.*) -->$").key)] | @tsv' <<<"$open")
+done < <(jq -r '.[] | [.number, .urgent, (.body | capture("<!-- key: (?<key>[^\n]*) -->").key)] | @tsv' <<<"$open")
 
 body=$(
   echo "The last central run finished on $today. This issue lists what needs nobody. A problem that needs the maintainer gets an issue of its own."
