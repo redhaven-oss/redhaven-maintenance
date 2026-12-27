@@ -22,6 +22,8 @@ grep -qE '^\*\s+@' <<<"$owners" ||
   gap ".github/CODEOWNERS needs a first line \`*\` with the owner, so that each file has one."
 
 if [ "$kind" = rust ]; then
+  [ "$(sed -n 2,3p <<<"$owners" | sort | paste -sd ' ')" = "*.md *.rs" ] ||
+    gap ".github/CODEOWNERS needs the lines \`*.rs\` and \`*.md\` after the first one, without an owner."
   [ "$(tail -n 5 <<<"$owners" | sort | paste -sd ' ')" = "Cargo.lock Cargo.toml package-lock.json package.json rust-toolchain.toml" ] ||
     gap ".github/CODEOWNERS needs these as its last lines, without an owner: Cargo.lock, Cargo.toml, package-lock.json, package.json, rust-toolchain.toml."
 

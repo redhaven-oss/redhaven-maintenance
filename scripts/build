@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Runs `scripts/upgrade` for the plan of `scripts/plan`, in the order of the graph:
 #   scripts/build plan.json work out               each item, and records what a person must know
-#   scripts/build plan.json work out sourcery      one item again, with the earlier ones untested
+#   scripts/build plan.json work out sourcery      one item again, by its id, with the earlier ones untested
 #   scripts/build plan.json work out sourcery p    the same, with the patch `p` of the model
 # The second and third form read the results of the first in `out`. With `PREPARE=1`, they test nothing.
 # Needs no token, and gets none: this runs the code of each dependency.
@@ -25,11 +25,13 @@ fi
 quoted() { printf '~~~~text\n%s\n~~~~' "$(tail -c 6000 <<<"${1//~~~~/~~~}")"; }
 
 while read -r item; do
+  id=$(jq -r .id <<<"$item")
   name=$(jq -r .repo <<<"$item")
   version=$(jq -r .version <<<"$item")
   echo "$item" >"$work/item.json"
-  if [ -n "$only" ] && [ "$name" != "$only" ]; then
-    if [ "$(jq -r .status "$out/$name.json")" = passed ]; then
+  if [ -n "$only" ] && [ "$id" != "$only" ]; then
+    # A repair needs no other item, and no other item needs a repair.
+    if [[ ! "$only $id" =~ -pr[0-9] ]] && [ "$(jq -r .status "$out/$id.json")" = passed ]; then
       PREPARE=1 "$root/scripts/upgrade" "$work/item.json" "$work" "$out"
     fi
     continue
@@ -44,24 +46,28 @@ while read -r item; do
   fi
   "$root/scripts/upgrade" "$work/item.json" "$work" "$out"
   # The later repositories need the source, and the machine has no room for each build.
-  git -C "$work/$name/src" clean -ffdXq
+  git -C "$work/$id/src" clean -ffdXq
 
-  status=$(jq -r .status "$out/$name.json")
-  detail=$(jq -r .detail "$out/$name.json")
-  what="$(jq -r 'if .kind == "rust" then "Rust" else "laravel-rust" end' <<<"$item") $version"
+  status=$(jq -r .status "$out/$id.json")
+  detail=$(jq -r .detail "$out/$id.json")
+  what=$(what_of "$item")
   if [ "$(jq -r .kind <<<"$item")" = canary ]; then
     if [ "$status" != passed ]; then finding record "canary:$name" "$name fails on the framework's next version" "$status: ${detail:0:400}"; fi
     continue
   fi
   case $status in
-    outside) finding waiting "wait:$name@$version" "$name waits for another crate before $what" "$(quoted "$detail")" ;;
-    blocked) finding issue "blocked:$name@$version" "$name can't move to $what by itself" "$(quoted "$detail")" ;;
+    passed)
+      # shortcut: nobody runs the failed job again. Do it here when chance fails a job often.
+      if [ "$(jq -r .kind <<<"$item")" = repair ]; then finding waiting "ci:$id@$version" "$name passes scripts/check with $what, but not its CI" ""; fi
+      ;;
+    outside) finding waiting "wait:$id@$version" "$name waits for something else before $what" "$(quoted "$detail")" ;;
+    blocked) finding issue "blocked:$id@$version" "$name can't move to $what by itself" "$(quoted "$detail")" ;;
     ours)
       if [ "$(jq .tries <<<"$item")" -ge 2 ]; then
-        finding issue "gave-up:$name@$version" "$name fails on $what, and two tries of the model didn't fix it" \
-          "This is how it fails now. The patches of the tries are in the runs of the workflow Daily, as \`model-$name\`."$'\n\n'"$(quoted "$detail")"
+        finding issue "gave-up:$id@$version" "$name fails on $what, and two tries of the model didn't fix it" \
+          "This is how it fails now. The patches of the tries are in the runs of the workflow Daily, as \`model-$id\`."$'\n\n'"$(quoted "$detail")"
       else
-        finding record "model:$name@$version" "$name fails on $what, and the model tries to fix it" ""
+        finding record "model:$id@$version" "$name fails on $what, and the model tries to fix it" ""
       fi
       ;;
   esac

@@ -146,14 +146,18 @@ The five adapters share a lock file, so they move together.
 
 | | |
 | --- | --- |
-| **Trigger** | Our own package fails to build, lint or test on a new framework or a new Rust, and fails again on a rerun |
-| **Never for** | Canary failures, outside crates, drift, other third-party updates, evidence-kit |
-| **Limits** | Two tries for each repository and release. Each has 60 minutes, and a limit of turns (subscription) or $5 (API) |
+| **Trigger** | Our own package fails to build, lint or test on a new framework, or in a pull request of Renovate, and fails again on a rerun |
+| **Never for** | Canary failures, outside crates, drift, evidence-kit |
+| **Limits** | Two tries for each repository and release, or for each change of Renovate. Each has 60 minutes, and a limit of turns (subscription) or $5 (API) |
 | **Reads** | The repository, the error, the framework's upgrade notes for that version |
 | **Never reads** | Issues, comments, the web |
 | **Sign-in** | The variable `MODEL_AUTH`: `subscription` (default) or `api`. A run gets only the one that is chosen |
 
 If the subscription's allowance runs out, the try doesn't count, and the bot tries again the next day. It never changes to the API by itself, because that could cost money. After two failed tries, an issue shows what was tried.
+
+**Where the patch goes.** For the framework, into the bot's own pull request. For an update of Renovate, onto Renovate's own branch, so the pull request then merges by the rules of decision 8.
+
+**This changed after Phase 4.** The first decision was to repair only the framework and Rust. In the first week, several updates of Renovate broke our code, and each waited for the maintainer.
 
 **Rejected.** Claude cloud sessions, which push as the maintainer, so their work can't be told apart. No model, which needs the maintainer for each break.
 
@@ -163,26 +167,30 @@ If the subscription's allowance runs out, the try doesn't count, and the bot tri
 
 **Decision.** A pull request merges unattended when it changes only the versions of other people's packages, or of Rust, and only in the Rust repositories. It needs every check to pass and 3 days of age. The `age` check, `scripts/lock-age`, reads `Cargo.toml`, `Cargo.lock`, `package.json`, `package-lock.json` and `rust-toolchain.toml`, and fails when anything else in them changes.
 
-These still need the maintainer: the framework, our own crates and Spatie, a changed `=` pin, and a breaking version of a crate that our users get, because its types can be in our public API. Such a version is fine unattended in tests, in macros, and in crates that we don't publish.
+A pull request of Renovate may also hold the model's repair of our code. It merges unattended when the patch check passes, unless it changes a file that `CODEOWNERS` lists by path. Those hold rules, so they wait for the maintainer.
 
-**This changed after Phase 4.** The first decision was lock files and Rust only. The first day showed that this left most of Renovate's pull requests to the maintainer, one line each.
+These still need the maintainer: the framework, our own crates and Spatie, a changed `=` pin, and a breaking version of a crate whose types are in our public API. `scripts/lock-age` finds those: it builds the documentation of each crate that we publish as JSON, and lists the crates that its public items name.
+
+**This changed after Phase 4.** The first decision was lock files and Rust only. The first day showed that this left most of Renovate's pull requests to the maintainer, one line each. The first week showed the same for repairs and for breaking versions that no user sees.
 
 **Branch rules,** two in each repository:
 
 1. Each change is a pull request and passes all checks. Nobody can bypass this, the maintainer included.
 2. A code owner approves it. The maintainer can bypass this one in a pull request, because GitHub doesn't let authors approve their own.
 
-`CODEOWNERS` starts with `*` and ends with lines that give those five files no owner.
+`CODEOWNERS` starts with `*`, which gives each file an owner. Then `*.rs` and `*.md` take it from code and documents, the lines with a path give it back to the files that hold rules, and the last lines take it from the five files of versions. What has no owner, `age` decides.
 
 **One required job.** The branch rules ask for the job `passed`, which needs each other job of the tests, and for `age`. So a new job needs no change of a branch rule.
 
-**The patch check.** A script from `main`, which the model can't change, rejects a patch that:
+**The patch check.** The script `scripts/patch-check`, which has an owner, so the model can't change it unseen. The daily run uses it before it offers a patch, and `age` again in the pull request. It rejects a patch that:
 
-- touches a file that `CODEOWNERS` lists by path, which `scripts/rules-changed` already finds
+- changes anything but Rust and Markdown files
 - adds `allow`, `expect`, `ignore`, or a skip of mutation tests
 - makes an existing test disappear
 
-The model may edit other tests, because Tenantry's move to framework 0.4 needed that. These rules would have accepted that move: no test disappeared, and nothing was silenced. Such edits come first in the pull request, and the maintainer always merges it.
+The model may edit other tests, because Tenantry's move to framework 0.4 needed that. These rules would have accepted that move: no test disappeared, and nothing was silenced. In the framework's pull requests such edits come first, and the maintainer merges those.
+
+**The cost of unattended repairs.** Code that Claude wrote can be on `main` before anyone reads it. It isn't published there: the maintainer still merges each release.
 
 **The bot and `AGENTS.md`.** Those files let agents that work at the maintainer's request merge and release their own pull requests. That permission doesn't cover the bot, and doesn't let an agent approve the bot's pull requests. GitHub can't enforce the second part, because agents act as the maintainer. Each `AGENTS.md` will say it.
 
@@ -287,7 +295,7 @@ The current repositories join the same way, secret-loader first.
 
 ### 15. The version of Rust
 
-**Decision.** Each Rust repository pins Rust in `rust-toolchain.toml`. Renovate raises it, with the merge rule of decision 8. If our code fails on the new version, decision 7 applies.
+**Decision.** Each Rust repository pins Rust in `rust-toolchain.toml`. Renovate raises it, with the merge rule of decision 8. If our code fails on the new version, decision 7 applies, as for each update of Renovate.
 
 **Why.** CI used the latest Rust and fails on warnings, so a new Rust could stop every pull request at once. On the 1.101 beta, Sourcery failed a new lint. On the 1.102 beta, some tests of Tenantry and Sourcery didn't compile.
 
@@ -301,11 +309,11 @@ The current repositories join the same way, secret-loader first.
 | --- | --- | --- |
 | **Central run** | Read repositories, crates.io and advisories. Open and close issues. Start the jobs below | Change code. Merge. Publish |
 | **Canary** | Build and test copies | Open an issue. Call the model |
-| **Upgrade** | Change versions, lock files and changelogs on a branch. Open and update its own pull requests | Change an `=` pin. Merge |
+| **Upgrade** | Change versions, lock files and changelogs on a branch. Open and update its own pull requests. Add a repair to one of Renovate | Change an `=` pin. Merge |
 | **Model** | Edit a copy of one repository, and run the check command | Reach GitHub, the web, or a key other than its own sign-in |
 | **Patch check** | Reject a patch, or pass it to a pull request | Change a patch so that it passes |
 | **Sync of shared files** | Open a pull request in a repository | Merge it. Change a file that the repository owns |
-| **Renovate** | Open pull requests. Merge the ones that decision 8 allows | Touch the framework, `redhaven-*` or `=` pins. Merge anything in evidence-kit |
+| **Renovate** | Open pull requests. Merge the ones that decision 8 allows, with their repairs | Touch the framework, `redhaven-*` or `=` pins. Merge anything in evidence-kit |
 | **Release workflow** | Publish the version on `main`, and tag it | Choose a version. Run build code beside the token |
 | **`scripts/setup-repo`** | Change settings, with the maintainer's login, when the maintainer runs it | Run in a workflow |
 
@@ -322,12 +330,12 @@ The current repositories join the same way, secret-loader first.
 | A bad dependency version appears | It waits 3 days. If it is reported as malicious after we used it, that is urgent |
 | A third-party version is too new for Cargo | The whole lock file update waits for the next run |
 | Upgrade notes try to steer the model | It has no key to GitHub and no web. The patch check and the maintainer remain |
-| The model weakens an ordinary test | The checks don't catch this. The edit is first in the pull request, for the maintainer to see |
+| The model weakens an ordinary test | The checks don't catch this. In a framework's pull request, the maintainer sees the edit first. In a repair of an update, the comment names the file, and the next release is the time to look |
 | Someone edits a shared file and its checksum | The central run compares with the master, and opens a pull request |
 | A shared file has a bug | It reaches each repository by pull request, and each one's CI runs first |
 | Mend ends its free plan | Renovate goes quiet, and an issue opens after 30 days. We run it ourselves, with the same rules |
 | The Claude token ends | An issue opens 30 days before. After that, breaks wait for the maintainer |
-| The App's key is stolen | It can open pull requests and push branches, but not get past the branch rules. Runbook |
+| The App's key is stolen | It can open pull requests and push branches. Code on a branch of Renovate can then reach `main`, if it passes every check and drops no test. A file of rules or a release can't. Runbook |
 | A lock file merges just as an urgent issue opens | Possible, because its check already passed. The runbook includes a look at the last merges |
 
 ## Acceptance tests

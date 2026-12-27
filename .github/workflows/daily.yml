@@ -112,7 +112,7 @@ jobs:
         run: |
           mkdir findings && export FINDINGS=$PWD/findings/build.jsonl && touch "$FINDINGS"
           scripts/build results/plan.json "$RUNNER_TEMP/work" results/out
-          echo "broken=$(cat results/out/*.json | jq -sc '[.[] | select(.kind != "canary" and .status == "ours" and .tries < 2) | .repo]')" >> "$GITHUB_OUTPUT"
+          echo "broken=$(cat results/out/*.json | jq -sc '[.[] | select(.kind != "canary" and .status == "ours" and .tries < 2) | .id]')" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: findings-build
@@ -128,7 +128,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        repo: ${{ fromJSON(needs.build.outputs.broken) }}
+        id: ${{ fromJSON(needs.build.outputs.broken) }}
     runs-on: ubuntu-latest
     timeout-minutes: 75
     environment: model
@@ -153,9 +153,9 @@ jobs:
           node-version: 24
       - name: Install Claude Code
         env:
-          REPO: ${{ matrix.repo }}
+          ID: ${{ matrix.id }}
         run: |
-          mkdir findings && echo "FINDINGS=$PWD/findings/model-$REPO.jsonl" >> "$GITHUB_ENV" && touch "findings/model-$REPO.jsonl"
+          mkdir findings && echo "FINDINGS=$PWD/findings/model-$ID.jsonl" >> "$GITHUB_ENV" && touch "findings/model-$ID.jsonl"
           npm ci --prefix claude
           echo "$PWD/claude/node_modules/.bin" >> "$GITHUB_PATH"
       - name: Sign in to the API without a stored key
@@ -169,27 +169,27 @@ jobs:
         if: env.MODEL_AUTH == 'subscription'
         env:
           CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
-          REPO: ${{ matrix.repo }}
-        run: scripts/model results/plan.json results/out "$REPO"
+          ID: ${{ matrix.id }}
+        run: scripts/model results/plan.json results/out "$ID"
       - name: Let Claude fix it, with the API
         if: env.MODEL_AUTH == 'api'
         env:
           ANTHROPIC_FEDERATION_RULE_ID: ${{ vars.ANTHROPIC_FEDERATION_RULE_ID }}
           ANTHROPIC_ORGANIZATION_ID: ${{ vars.ANTHROPIC_ORGANIZATION_ID }}
           ANTHROPIC_SERVICE_ACCOUNT_ID: ${{ vars.ANTHROPIC_SERVICE_ACCOUNT_ID }}
-          REPO: ${{ matrix.repo }}
+          ID: ${{ matrix.id }}
         run: |
           export ANTHROPIC_IDENTITY_TOKEN_FILE=$RUNNER_TEMP/identity
-          scripts/model results/plan.json results/out "$REPO"
+          scripts/model results/plan.json results/out "$ID"
       - if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: findings-model-${{ matrix.repo }}
+          name: findings-model-${{ matrix.id }}
           path: findings
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: model-${{ matrix.repo }}
-          path: results/out/model.diff
+          name: model-${{ matrix.id }}
+          path: results/out/${{ matrix.id }}.model.diff
 
   verify:
     needs: [build, model]
@@ -197,7 +197,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        repo: ${{ fromJSON(needs.build.outputs.broken) }}
+        id: ${{ fromJSON(needs.build.outputs.broken) }}
     runs-on: ubuntu-latest
     timeout-minutes: 120
     steps:
@@ -215,22 +215,21 @@ jobs:
           path: results/out
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: model-${{ matrix.repo }}
+          name: model-${{ matrix.id }}
           path: model
       - name: Check the patch, then build and test with it
         env:
-          REPO: ${{ matrix.repo }}
+          ID: ${{ matrix.id }}
         run: |
           mkdir fixed
-          if [ -s model/model.diff ]; then
-            scripts/build results/plan.json "$RUNNER_TEMP/work" results/out "$REPO" model/model.diff
-            cp "results/out/$REPO".* fixed/
-            cp model/model.diff "fixed/$REPO.model.diff"
+          if [ -s "model/$ID.model.diff" ]; then
+            scripts/build results/plan.json "$RUNNER_TEMP/work" results/out "$ID" "model/$ID.model.diff"
+            cp "results/out/$ID".* fixed/
           fi
-          touch "fixed/$REPO.done"
+          touch "fixed/$ID.done"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: fixed-${{ matrix.repo }}
+          name: fixed-${{ matrix.id }}
           path: fixed
 
   open:
@@ -259,7 +258,13 @@ jobs:
           merge-multiple: true
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          pattern: fixed-${{ matrix.repo }}
+          pattern: fixed-${{ matrix.repo }}*
+          path: results/out
+          merge-multiple: true
+      # From the job of the model itself, because `verify` runs the code of each dependency.
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: model-${{ matrix.repo }}*
           path: results/out
           merge-multiple: true
       - uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0

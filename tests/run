@@ -26,7 +26,7 @@ rejects() {
 }
 is() { [ "$2" = "$3" ] || fail "$1: expected"$'\n'"$3"$'\n'"but got"$'\n'"$2"; echo "ok: $1"; }
 
-# --- scripts/patch-check -------------------------------------------------------------------------
+# --- shared/scripts/patch-check -------------------------------------------------------------------------
 into=$temp/patched
 mkdir -p "$into"/{src,tests,scripts,.github}
 cat >"$into/src/lib.rs" <<'RS'
@@ -42,17 +42,17 @@ printf '* @owner\n/scripts/ @owner\n/tests/architecture.rs @owner\nCargo.lock\n'
 echo 'fn rules() {}' >"$into/tests/architecture.rs"
 echo 'cargo test' >"$into/scripts/check"
 git -C "$into" init -q && git -C "$into" add -A && git -C "$into" commit -qm main
-# Makes a patch with a command in the clone, and leaves the clone as it was.
+# Checks what a command changes in the clone.
 patched() {
-  (cd "$into" && eval "$1" && git add -A && git diff --cached --binary HEAD >"$temp/patch" && git reset -q --hard)
-  MAIN=HEAD "$root/scripts/patch-check" "$into" "$temp/patch"
+  (cd "$into" && git checkout -q -B patch main && eval "$1" && git add -A && git commit -qm patch && "$root/shared/scripts/patch-check" main HEAD "${@:2}")
 }
 accepts "a patch that edits code and a test" patched "sed -i 's/1);/1, \"one\");/' src/lib.rs; echo '// more' >>tests/a.rs"
 accepts "a patch with a new test module" patched "printf '#[cfg(test)]\nmod more {}\n' >>src/lib.rs"
 accepts "a patch that moves a test" patched "printf '\n#[laravel::test]\nfn second() {}\n' >tests/b.rs; sed -i '5,6d' tests/a.rs"
-rejects "a patch of scripts/check" "which holds rules" patched "echo true >scripts/check"
-rejects "a patch of a file of rules in Rust" "tests/architecture.rs, which holds rules" patched "echo >tests/architecture.rs"
+accepts "a patch of a file of rules, which waits for the owner" patched "echo 'fn stricter() {}' >>tests/architecture.rs"
+rejects "a patch of scripts/check" "only Rust and Markdown" patched "echo true >scripts/check"
 rejects "a patch of a manifest" "only Rust and Markdown" patched "echo >Cargo.toml"
+accepts "a manifest that the patterns leave out" patched "echo >Cargo.toml" '*.rs'
 rejects "a new allow" "[allow(dead_code)]" patched "sed -i '1i #[allow(dead_code)]' src/lib.rs"
 rejects "a new allow over lines, in a cfg_attr" "cfg_attr(test,allow(unused))" patched "sed -i '1i #[cfg_attr(\n test,\n allow(unused)\n)]' src/lib.rs"
 rejects "a new allow for the crate" "[allow(unused)]" patched "sed -i '1i #![allow(unused)]' src/lib.rs"
@@ -64,7 +64,6 @@ rejects "a test in a comment" "disappear: second" patched "sed -i '5,6s|^|// |' 
 rejects "a test in a block comment" "disappear: second" patched "sed -i '5s|^|/* |; 6s|\$| */|' tests/a.rs"
 rejects "a deleted test file" "disappear: first second" patched "rm tests/a.rs"
 rejects "a link" "a link or a submodule" patched "ln -s /etc/passwd src/x.rs"
-rejects "an empty patch" "empty" patched ":"
 
 # --- shared/scripts/shared-files -------------------------------------------------------------------
 into=$temp/secret-loader
@@ -79,8 +78,8 @@ if grep -rn '{{' "$into" --include='*' | grep -v '\${{'; then fail "A placeholde
 # --- shared/scripts/lock-age -----------------------------------------------------------------------
 into=$temp/age
 mkdir -p "$into"/{scripts,.github} "$temp/age-bin"
-cp "$root/shared/scripts/lock-age" "$into/scripts/"
-printf '* @owner\nCargo.lock\n' >"$into/.github/CODEOWNERS"
+cp "$root/shared/scripts/"{lock-age,patch-check} "$into/scripts/"
+printf '* @owner\n*.rs\n*.md\n/scripts/ @owner\n/tests/rules.rs @owner\nCargo.lock\n' >"$into/.github/CODEOWNERS"
 cat >"$into/Cargo.toml" <<'TOML'
 [package]
 name = "shipped"
@@ -94,9 +93,10 @@ laravel-rust = "0.5"
 syn = "2"
 TOML
 mkdir -p "$into/tests" "$into/macros"
+printf '#[test]\nfn first() {}\n' | tee "$into/tests/a.rs" >"$into/tests/rules.rs"
 sed 's/^version = "1.0.0"/&\npublish = false/' "$into/Cargo.toml" >"$into/tests/Cargo.toml"
 printf '[package]\nname = "macros"\n[lib]\nproc-macro = true\n[dependencies]\nsyn = "2"\n' >"$into/macros/Cargo.toml"
-echo '{"version": "1.0.0", "scripts": {"build": "vite"}, "devDependencies": {"nodemon": "3.1.11"}}' >"$into/package.json"
+echo '{"version": "1.0.0", "scripts": {"build": "vite"}, "devDependencies": {"nodemon": "3.1.11"}, "overrides": {"vite": "npm:@scope/core@8.3.1"}}' >"$into/package.json"
 echo '{"packages": {"": {}, "node_modules/nodemon": {"version": "3.1.9", "resolved": "https://registry.npmjs.org/nodemon/-/nodemon-3.1.9.tgz", "integrity": "sha512-x"}}}' >"$into/package-lock.json"
 package() { printf '\n[[package]]\nname = "%s"\nversion = "%s"\nsource = "%s"\n' "$1" "$2" "${3:-registry+https://github.com/rust-lang/crates.io-index}"; }
 { echo 'version = 4'; package serde 1.0.200; package left 1.0.0; } >"$into/Cargo.lock"
@@ -121,7 +121,7 @@ aged() {
 }
 accepts "an old version" aged 'sed -i s/1.0.200/1.0.201/ Cargo.lock'
 rejects "a version that is too new" "serde 1.0.201 is from 2024" aged OLDEST=2024-01-01T00:00:00Z 'sed -i s/1.0.200/1.0.201/ Cargo.lock'
-accepts "a new version with the owner's file" aged OLDEST=2024-01-01T00:00:00Z 'sed -i s/1.0.200/1.0.201/ Cargo.lock; echo x >README.md'
+accepts "a new version with the owner's file" aged OLDEST=2024-01-01T00:00:00Z 'sed -i s/1.0.200/1.0.201/ Cargo.lock; echo x >LICENSE'
 rejects "a version that crates.io doesn't have" "age of serde 1.0.99999 is unknown" aged 'sed -i s/1.0.200/1.0.99999/ Cargo.lock'
 rejects "the framework" "needs the owner whatever its age" aged 'package laravel-rust 0.4.0 >>Cargo.lock'
 rejects "a crate from Git" "not from crates.io" aged 'package thing 1.0.0 git+https://example.com/x >>Cargo.lock'
@@ -134,7 +134,7 @@ rejects "a nightly Rust" "more than the version" aged 'sed -i s/1.98.0/nightly/ 
 accepts "a breaking version that only the tests use" aged 'sed -i "s/syn = .2./syn = \"3\"/" Cargo.toml macros/Cargo.toml'
 accepts "a breaking version in a crate that nobody gets" aged 'sed -i s/0.22/0.23/ tests/Cargo.toml'
 accepts "a later version of a crate that users get" aged 'sed -i "s/serde = .1.0./serde = \"1.1\"/" Cargo.toml'
-rejects "a breaking version of a crate that users get" "base64 0.23 is a breaking version" aged 'sed -i s/0.22/0.23/ Cargo.toml'
+rejects "a breaking version that nobody can look at" "base64 0.23 is breaking, and nobody can tell" aged 'sed -i s/0.22/0.23/ Cargo.toml'
 rejects "an older version" "isn't a plain raise" aged 'sed -i "s/syn = .2./syn = \"1\"/" Cargo.toml'
 rejects "an = pin" "isn't a plain raise" aged 'sed -i s/=1.2.3/=1.2.4/ Cargo.toml'
 rejects "the framework in a manifest" "laravel-rust 0.6 needs the owner" aged 'sed -i s/0.5/0.6/ Cargo.toml'
@@ -146,6 +146,15 @@ accepts "an npm package" aged 'sed -i s/3.1.11/3.1.14/ package.json; sed -i s/3.
 rejects "an npm package that is too new" "nodemon 3.1.10 is from 2025" aged OLDEST=2025-01-01T00:00:00Z 'sed -i s/3.1.9/3.1.10/g package-lock.json'
 rejects "an npm package from elsewhere" "not from npm" aged 'sed -i s/registry.npmjs.org/example.com/ package-lock.json'
 rejects "a script in package.json" "changes more than the versions" aged 'sed -i "s/\"vite\"/\"curl\"/" package.json'
+accepts "an npm package under another name" aged 's=package.json; sed -i s/8.3.1/8.4.4001/ $s'
+rejects "another npm package under that name" "isn't a plain version" aged 'sed -i s/@scope/@other/ package.json'
+repair='sed -i s/1.0.200/1.0.201/ Cargo.lock; echo "// new" >>tests/a.rs'
+accepts "a repair of an update of Renovate" aged "$repair"
+rejects "a repair that drops a test" "These tests disappear: first" aged "$repair; echo >tests/a.rs"
+accepts "a repair of a file of rules, which has an owner" aged "$repair; echo >tests/rules.rs"
+rejects "a repair beside a version that is too new" "serde 1.0.201 is from 2024" aged OLDEST=2024-01-01T00:00:00Z "$repair"
+rejects "code of someone else" "It changes code, and other opened it" aged AUTHOR=other "$repair"
+accepts "code of the owner" aged AUTHOR=owner "$repair"
 approved() {
   # The commit is known only after it is made, so an approval of any commit is written as HEAD.
   (
@@ -156,6 +165,25 @@ approved() {
 accepts "an approval of the owner" approved "APPROVED owner" HEAD
 rejects "an approval of someone else" "needs the owner" approved "APPROVED other" HEAD
 rejects "an approval of an older commit" "needs the owner" approved "APPROVED owner" main
+
+# What our public API has, with real crates. `either` is in it, and `itoa` isn't.
+into=$temp/api
+mkdir -p "$into"/{src,scripts,.github}
+cp "$root/shared/scripts/"{lock-age,patch-check} "$into/scripts/" && cp "$temp/age/.github/CODEOWNERS" "$into/.github/"
+printf '[package]\nname = "api"\nversion = "1.0.0"\nedition = "2021"\n[dependencies]\neither = "1"\nitoa = "0.4"\nsemver = "0.11"\n' >"$into/Cargo.toml"
+cat >"$into/src/lib.rs" <<'RS'
+pub fn side() -> either::Either<u8, u8> { either::Left(1) }
+pub fn text() -> String { itoa::Buffer::new().format(1).to_string() }
+pub struct Mine;
+impl From<semver::Version> for Mine { fn from(_: semver::Version) -> Self { Mine } }
+RS
+printf 'target\n' >"$into/.gitignore"
+printf '[toolchain]\nchannel = "1.101.0"\n' >"$into/rust-toolchain.toml"
+(cd "$into" && cargo generate-lockfile --quiet)
+git -C "$into" init -q && git -C "$into" add -A && git -C "$into" commit -qm main && git -C "$into" update-ref refs/remotes/origin/main HEAD
+accepts "a breaking version that our public API doesn't show" aged 'sed -i "s/itoa = .0.4./itoa = \"1\"/" Cargo.toml; cargo update --quiet itoa'
+rejects "a breaking version in our public API" "is a breaking version, and the public API of api has its types" \
+  aged 'sed -i "s/semver = .0.11./semver = \"1\"/" Cargo.toml; cargo update --quiet semver'
 
 # --- scripts/match-versions ------------------------------------------------------------------------
 printf 'rust\tevil_crate\t= 1.2.3\tA\nrust\tranged\t>= 1.0, < 1.4\tB\nactions\tOwner/Act\t\tC\n' >"$temp/reports"
@@ -208,7 +236,7 @@ output=$(reported STATE="$state")
 has "an urgent issue is assigned" "labels[]=urgent -f assignees[]=$(jq -r .maintainer "$config")"
 
 # --- scripts/upgrade: whose code fails -------------------------------------------------------------
-# A new Rust for a small crate. The parsing of `time` 0.3.34 doesn't build with a Rust after 1.79.
+# An update of Rust for a small crate. The parsing of `time` 0.3.34 doesn't build with a Rust after 1.79.
 old=$temp/upgrade/demo
 mkdir -p "$old/src" "$old/scripts"
 printf '[package]\nname = "demo"\nversion = "0.1.0"\nedition = "2021"\n' >"$old/Cargo.toml"
@@ -217,18 +245,69 @@ printf '#!/usr/bin/env bash\necho run >>"$RUNS"\ncargo test\n' >"$old/scripts/ch
 chmod +x "$old/scripts/check"
 echo '#[test] fn sums() { assert_eq!(1 + 1, 3); }' >"$old/src/lib.rs"
 rust=1.101.0
-jq -n --arg version "$rust" '{repo: "demo", kind: "rust", $version, from: "1.79.0", tries: 0, tested: false}' >"$temp/upgrade/item.json"
+# Tests an update of the crate as it is now: `upgraded name [model.diff]`.
 upgraded() {
-  (cd "$old" && RUSTUP_TOOLCHAIN=$rust cargo generate-lockfile --quiet && git add -A && git commit --quiet -m "$1")
-  RUNS=$temp/upgrade/$1.runs CLONE_FROM=$temp/upgrade "$root/scripts/upgrade" "$temp/upgrade/item.json" "$temp/upgrade/$1" "$temp/upgrade/$1.out" >/dev/null 2>&1
-  jq -r .status "$temp/upgrade/$1.out/demo.json"
+  (
+    cd "$old" && git checkout --quiet -B main && RUSTUP_TOOLCHAIN=$rust cargo generate-lockfile --quiet && git add -A && git commit --quiet --allow-empty -m "$1"
+    git checkout --quiet -B renovate/rust && sed -i "s/1.79.0/$rust/" rust-toolchain.toml && git commit --quiet -am "$1" && git checkout --quiet main
+    jq -n --arg head "$(git rev-parse renovate/rust)" '{id: "demo-pr1", repo: "demo", kind: "repair", version: "a1", tries: 0, tested: false, number: 1, $head, branch: "renovate/rust", title: "Update Rust"}' >"$temp/upgrade/item.json"
+  )
+  RUNS=$temp/upgrade/$1.runs CLONE_FROM=$temp/upgrade "$root/scripts/upgrade" "$temp/upgrade/item.json" "$temp/upgrade/$1" "$temp/upgrade/$1.out" "${@:2}" >/dev/null 2>&1
+  jq -r .status "$temp/upgrade/$1.out/demo-pr1.json"
 }
 git init --quiet "$old"
 is "a test of ours that fails is for the model" "$(upgraded ours)" ours
 is "the checks get a second run before that" "$(wc -l <"$temp/upgrade/ours.runs")" 2
+fix() { (cd "$old" && sed -i "$1" src/lib.rs && git diff && git checkout --quiet src/lib.rs); }
+fix 's/, 3/, 2/' >"$temp/upgrade/good.diff"
+fix 's/.*/#[test] #[ignore] fn sums() {}/' >"$temp/upgrade/bad.diff"
+is "a good patch of the model is used" "$(upgraded good "$temp/upgrade/good.diff")" passed
+is "a patch that breaks a rule isn't" "$(upgraded bad "$temp/upgrade/bad.diff")" ours
+[[ "$(jq -r .detail "$temp/upgrade/bad.out/demo-pr1.json")" == *"breaks a rule"* ]] || fail "The detail doesn't name the rule."
 printf '\n[dependencies]\ntime = { version = "=0.3.34", features = ["parsing"] }\n' >>"$old/Cargo.toml"
 is "a crate of someone else that fails is not" "$(upgraded outside)" outside
-[[ "$(jq -r .detail "$temp/upgrade/outside.out/demo.json")" == *"time@0.3.34"* ]] || fail "The detail doesn't name time@0.3.34."
+[[ "$(jq -r .detail "$temp/upgrade/outside.out/demo-pr1.json")" == *"time@0.3.34"* ]] || fail "The detail doesn't name time@0.3.34."
+
+# --- scripts/plan and scripts/open: a repair ---------------------------------------------------------
+# The demo stands in for a repository on GitHub, with one pull request of Renovate that fails.
+(cd "$old" && git checkout --quiet . && git checkout --quiet main && git reset --quiet --hard "$(git rev-parse 'main^{/bad}')")
+upgraded github "$temp/upgrade/good.diff" >/dev/null
+# Renovate's commit has its name.
+(cd "$old" && git checkout --quiet renovate/rust && git commit --quiet --amend --no-edit --author 'renovate[bot] <r@invalid>' && git checkout --quiet main)
+hub=$temp/hub && mkdir -p "$hub/bin" "$hub/out"
+jq '.owner = "o" | .repos = [{name: "demo", kind: "rust"}] | .framework.repository = "o/demo" | .framework.branch = "main"' "$root/repos.json" >"$hub/repos.json"
+git config --global url."$temp/upgrade/demo".insteadOf "https://github.com/o/demo"
+git config --global url."$temp/upgrade/demo/".insteadOf "https://x-access-token:t@github.com/o/demo"
+cat >"$hub/bin/gh" <<'SH'
+#!/usr/bin/env bash
+case "$*" in
+  *"-X POST"*) printf '%s\n' "$*" >>"$SENT" ;;
+  *check-runs*) printf '%s\n' "$CHECKS" ;;
+  *'pulls?state=open&per_page'*) printf '1\t%s\trenovate/rust\tUpdate Rust\n' "$(git -C "$DEMO" rev-parse renovate/rust)" ;;
+esac
+SH
+chmod +x "$hub/bin/gh"
+hubbed() { env PATH="$hub/bin:$PATH" REPOS_JSON="$hub/repos.json" DEMO="$old" SENT="$hub/sent" GH_TOKEN=t FRAMEWORK=0.5.0 FINDINGS="$hub/findings" \
+  GITHUB_SERVER_URL=https://github.com GITHUB_REPOSITORY=o/m GITHUB_RUN_ID=1 "$@"; }
+git clone --quiet "$old" "$hub/clones/demo"
+planned() { hubbed CHECKS="$1" "$root/scripts/plan" "$hub/clones" <(echo "$2"); }
+planned 'passed failure' '{"tries": {}}' >"$hub/plan.json"
+is "an update that fails is for a repair" "$(jq -r '"\(.mode) \(.items[] | "\(.id) \(.kind) \(.tries)")"' "$hub/plan.json")" "upgrade demo-pr1 repair 0"
+key=demo-pr1@$(jq -r '.items[0].version' "$hub/plan.json")
+is "its tries count" "$(planned 'passed failure' "{\"tries\": {\"$key\": 1}}" | jq '.items[0].tries')" 1
+is "an update that waits for the owner is no repair" "$(planned $'passed success\nage failure' '{"tries": {}}' | jq -r .mode)" canary
+[[ "$(cat "$hub/findings")" == *"o/demo#1 waits for your approval"* ]] || fail "Nobody hears that the pull request waits."
+
+jq '.repos[0].kind = "node"' "$hub/repos.json" >"$hub/node.json" && mv "$hub/node.json" "$hub/repos.json" # No shared files.
+cp "$temp/upgrade/good.diff" "$hub/out/demo-pr1.model.diff"
+jq --arg main "$(git -C "$old" rev-parse main)" '.status = "passed" | .main = $main' "$temp/upgrade/github.out/demo-pr1.json" >"$hub/out/demo-pr1.json"
+was=$(git -C "$old" rev-parse renovate/rust)
+hubbed "$root/scripts/open" demo "$hub/plan.json" "$hub/out" >/dev/null
+is "the repair goes on Renovate's branch" "$(git -C "$old" rev-parse renovate/rust~1) $(git -C "$old" diff --name-only renovate/rust~1 renovate/rust)" "$was src/lib.rs"
+[[ "$(cat "$hub/sent")" == *"src/lib.rs"* ]] || fail "The pull request gets no comment."
+now=$(git -C "$old" rev-parse renovate/rust)
+hubbed "$root/scripts/open" demo "$hub/plan.json" "$hub/out" >/dev/null
+is "a branch that changed since gets nothing" "$(git -C "$old" rev-parse renovate/rust)" "$now"
 
 # --- scripts/setup --------------------------------------------------------------------------------
 accepts "the setup makes everything once, in order, and shows no key" \
