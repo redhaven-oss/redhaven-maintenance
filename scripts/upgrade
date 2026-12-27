@@ -6,7 +6,8 @@
 # crates.io doesn't have yet. It pushes nothing, and needs no token. The status in the JSON is:
 #   passed      the checks pass, and the diff is ready for a pull request
 #   ours        a package of the repository fails, twice. The model may try.
-#   outside     a crate of someone else fails or needs the old framework, or Renovate has to rebase. The next run tries again.
+#   outside     a crate of someone else fails or needs the old framework, another repository of ours
+#               has to move first, or Renovate has to rebase. The next run tries again.
 #   blocked     a person has to decide: an `=` pin, a conflict, or versions that don't fit together
 set -euo pipefail
 . "$(dirname "$0")/lib"
@@ -200,7 +201,12 @@ The changes since $old. Migrations: none.
       if [ -n "$spatie" ]; then xargs cargo update "${at[@]}" <<<"$spatie" || return 1; fi
     }
     if ! move_lock >>"$log" 2>&1; then
-      result blocked "Cargo finds no versions that fit together for $lock: $(grep -A12 '^error' "$log" | tail -n 13 || true)"
+      error=$(grep -A12 '^error' "$log" | tail -n 13 || true)
+      # Its crates on crates.io still need the old framework, until the upgrade there passes.
+      for other in $(find "$out" -name '*.json' ! -name "$id.json" -exec cat {} + | jq -r 'select(.kind == "laravel-rust" and .status != "passed") | .repo'); do
+        if grep -qF "redhaven-$other" <<<"$error"; then result outside "It waits for the upgrade of $other. $error"; fi
+      done
+      result blocked "Cargo finds no versions that fit together for $lock: $error"
     fi
     old=$(locked laravel-rust "$lock" | grep -vxF "$version" | sed -n 1p || true)
     if [ -n "$old" ]; then
