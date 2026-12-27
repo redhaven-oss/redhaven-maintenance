@@ -361,7 +361,7 @@ cat >"$hub/merge/gh" <<'SH'
 case "$*" in
   *"-X PUT"*) echo merged >>"$SENT" ;;
   *labels=urgent*) echo "${URGENT:-[]}" ;;
-  *check-runs*) echo "{\"check_runs\": [{\"name\": \"passed\", \"conclusion\": \"${CI:-success}\", \"app\": {\"slug\": \"github-actions\"}}]}" ;;
+  *check-runs*) echo "{\"check_runs\": [{\"name\": \"passed\", \"conclusion\": \"${PASSED:-success}\", \"app\": {\"slug\": \"github-actions\"}}]}" ;;
   *pulls?state*) echo "[{\"number\": 1, \"draft\": false, \"user\": {\"login\": \"${AUTHOR:-renovate[bot]}\"}, \"head\": {\"ref\": \"change\", \"sha\": \"$(git -C "$DEMO" rev-parse change)\"}}]" ;;
   *commits/v7) echo "{\"sha\": \"${TAG:-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb}\", \"commit\": {\"committer\": {\"date\": \"2024-06-01T00:00:00Z\"}}}" ;;
 esac
@@ -390,7 +390,7 @@ rejects "another Action" "more than versions" routine "sed -i 's|actions/checkou
 rejects "a changed command" "more than versions" routine "$action; sed -i 's/make/make all/' .github/workflows/ci.yml"
 rejects "a new line" "more or fewer lines" routine "$action; echo '  - run: x' >>.github/workflows/ci.yml"
 rejects "a new workflow" "is new, gone" routine "$action; echo x >.github/workflows/new.yml"
-rejects "an update whose checks fail" "" routine CI=failure "$action"
+rejects "an update whose checks fail" "" routine PASSED=failure "$action"
 rejects "an update while an urgent issue is open" "nothing merges" routine URGENT='[1]' "$action"
 rejects "an update of someone else" "" routine AUTHOR=other "$action"
 rejects "another pull request of the bot" "merges by itself" routine "AUTHOR=redhaven-maintenance[bot]" "$action"
