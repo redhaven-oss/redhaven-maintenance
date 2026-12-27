@@ -16,7 +16,8 @@ patch=${5:-}
 mkdir -p "$work" "$out"
 
 if [ "$(jq -r .mode "$plan")" = canary ]; then
-  export CANARY=$work/framework
+  # The name of its repository, by which Tenantry knows the source of the framework in a message.
+  export CANARY=$work/rust-framework
   git clone --quiet --depth 1 --branch "$(jq -r .framework.branch "$config")" \
     "https://github.com/$(jq -r .framework.repository "$config")" "$CANARY"
 fi
@@ -52,7 +53,7 @@ while read -r item; do
   detail=$(jq -r .detail "$out/$id.json")
   what=$(what_of "$item")
   if [ "$(jq -r .kind <<<"$item")" = canary ]; then
-    if [ "$status" != passed ]; then finding record "canary:$name" "$name fails on the framework's next version" "$status: ${detail:0:400}"; fi
+    if [ "$status" != passed ]; then finding record "canary:$name" "$name fails on the framework's next version" "$status: $(tail -c 600 <<<"$detail")"; fi
     continue
   fi
   case $status in
