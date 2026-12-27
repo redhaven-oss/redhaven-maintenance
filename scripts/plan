@@ -23,11 +23,12 @@ locked() {
   done | sort -V
 }
 # What the jobs of CI that failed on the commit `$2` of the repository `$1` said last. Nothing for a
-# commit that lacks something of main, because CI has to see both together first.
+# commit that lacks something of main, because CI has to see both together first. GitHub cancels a job
+# that hangs, and its log ends at the test that hung.
 ci_of() {
   git -C "$clones/$1" merge-base --is-ancestor origin/main "$2" 2>/dev/null || return 0
   gh api "repos/$owner/$1/commits/$2/check-runs?per_page=100" --jq '.check_runs[]
-    | select(.conclusion == "failure" and .app.slug == "github-actions" and .name != "passed" and .name != "age")
+    | select((.conclusion | IN("failure", "cancelled", "timed_out")) and .app.slug == "github-actions" and .name != "passed" and .name != "age")
     | [.id, .name] | @tsv' | while IFS=$'\t' read -r job title; do
     echo "== The job \"$title\""
     gh api "repos/$owner/$1/actions/jobs/$job/logs" </dev/null | sed -E 's/^[^ ]+Z //; s/\x1b\[[0-9;]*m//g; /^##\[error\]/q' |
