@@ -97,11 +97,16 @@ while read -r item; do
   id=$(jq -r .id <<<"$item")
   branch=$(jq -r .branch <<<"$item")
   head=$(jq -r .head <<<"$item")
-  if [ ! -s "$out/$id.model.diff" ] || [ "$(jq -r .status "$out/$id.json")" != passed ]; then continue; fi
+  if [ "$(jq -r .status "$out/$id.json")" != passed ]; then continue; fi
   # Another commit since the build makes the result old. The next run builds again.
   if [ "$(git -C "$into" rev-parse --quiet --verify "origin/$branch")" != "$head" ]; then continue; fi
   git -C "$into" checkout --quiet --detach "$head"
   git -C "$into" merge --quiet --no-edit "$(jq -r .main "$out/$id.json")"
+  if [ ! -s "$out/$id.model.diff" ]; then
+    # Renovate leaves a branch with an earlier repair alone, so that one gets main from here.
+    if [ "$(git -C "$into" log -1 --format=%an "$head")" = "redhaven-maintenance[bot]" ]; then git -C "$into" push --quiet origin "HEAD:refs/heads/$branch"; fi
+    continue
+  fi
   git -C "$into" apply --index "$out/$id.model.diff"
   git -C "$into" commit --quiet --no-verify -m "Repair the code for this update"
   (cd "$into" && "$root/shared/scripts/patch-check" HEAD~1 HEAD)
@@ -139,12 +144,13 @@ if [ -n "$item" ] && [ -f "$result" ] && [ "$(jq -r .status "$result")" = passed
         echo "This is a draft until the crates that it uses are on crates.io. Until then its CI fails, because it can't get them. The checks passed here with the unreleased crates. After their release, the daily run updates this pull request and marks it as ready."
         echo
       fi
-      if [ -s "$out/$name.model.diff" ]; then
-        echo "## Changes by the model"
+      # The script changes no Rust code. Claude did, in this run or an earlier one, or a person.
+      if ! git -C "$into" diff --cached --quiet origin/main -- '*.rs'; then
+        echo "## Changes of our code"
         echo
-        echo "The checks failed on $what, and Claude changed these files. The ones in \`tests/\` come first. See whether each still tests the same thing."
+        echo "The checks failed on $what, and Claude changed our code, unless the commits name someone else. The ones in \`tests/\` come first. See whether each still tests the same thing."
         echo
-        git -C "$into" apply --numstat "$out/$name.model.diff" | awk -F'\t' '{ print ($3 ~ /(^|\/)tests?\// ? 0 : 1) "\t- `" $3 "` (+" $1 ", -" $2 ")" }' | sort | cut -f2
+        git -C "$into" diff --cached --numstat origin/main -- '*.rs' '*.md' | awk -F'\t' '{ print ($3 ~ /(^|\/)tests?\// ? 0 : 1) "\t- `" $3 "` (+" $1 ", -" $2 ")" }' | sort | cut -f2
         echo
       fi
       notes=$("$root/scripts/notes" "$(jq -r .from <<<"$item")" "$version" --behavioral)

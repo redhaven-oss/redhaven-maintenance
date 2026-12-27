@@ -146,7 +146,7 @@ The five adapters share a lock file, so they move together.
 
 | | |
 | --- | --- |
-| **Trigger** | Our own package fails to build, lint or test on a new framework, or in a pull request of Renovate, and fails again on a rerun |
+| **Trigger** | Our own package fails to build, lint or test on a new framework, or in a pull request of Renovate, and fails again on a rerun. Or only the CI of that pull request fails, such as its job for semver |
 | **Never for** | Canary failures, outside crates, drift, evidence-kit |
 | **Limits** | Two tries for each repository and release, or for each change of Renovate. Each has 60 minutes, and a limit of turns (subscription) or $5 (API) |
 | **Reads** | The repository, the error, the framework's upgrade notes for that version |
@@ -156,6 +156,8 @@ The five adapters share a lock file, so they move together.
 If the subscription's allowance runs out, the try doesn't count, and the bot tries again the next day. It never changes to the API by itself, because that could cost money. After two failed tries, an issue shows what was tried.
 
 **Where the patch goes.** For the framework, into the bot's own pull request. For an update of Renovate, onto Renovate's own branch, so the pull request then merges by the rules of decision 8.
+
+**What only CI runs.** The daily run knows `scripts/check` and no other job, because each repository has its own. When `scripts/check` passes and the CI of the pull request fails, the model gets the end of each failed job's log. CI judges its patch after the push.
 
 **This changed after Phase 4.** The first decision was to repair only the framework and Rust. In the first week, several updates of Renovate broke our code, and each waited for the maintainer.
 

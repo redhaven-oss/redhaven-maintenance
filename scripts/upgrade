@@ -5,7 +5,8 @@
 # `<id>.diff` and `<id>.log`. With `PREPARE=1`, it makes the change and tests nothing. A later repository tests with the crates of an earlier one that
 # crates.io doesn't have yet. It pushes nothing, and needs no token. The status in the JSON is:
 #   passed      the checks pass, and the diff is ready for a pull request
-#   ours        a package of the repository fails, twice. The model may try.
+#   ours        a package of the repository fails, twice, or the CI of its pull request failed. The
+#               model may try.
 #   outside     a crate of someone else fails or needs the old framework, another repository of ours
 #               has to move first, or Renovate has to rebase. The next run tries again.
 #   blocked     a person has to decide: an `=` pin, a conflict, or versions that don't fit together
@@ -239,6 +240,9 @@ again() {
   scripts/check
 }
 if scripts/check >>"$log" 2>&1 || again >>"$log" 2>&1; then
+  # Only CI runs its other jobs, such as the one for semver. It judges a patch of the model after the push.
+  ci=$(jq -r '.ci // ""' <<<"$item")
+  if [ -z "$model" ] && [ -n "$ci" ]; then result ours "\`scripts/check\` passes, but these jobs of CI fail."$'\n'"$ci"; fi
   result passed "Its checks pass."
 fi
 
