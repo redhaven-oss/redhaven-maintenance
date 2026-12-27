@@ -7,7 +7,7 @@ name: Daily
 #   build    builds and tests the upgrades, or the canary    nothing
 #   model    lets Claude fix what fails in our own code      Claude's sign-in
 #   verify   builds and tests what Claude wrote              nothing
-#   open     opens the pull requests                         the App's token, for one repository
+#   open     opens the pull requests, and merges             the App's token, for one repository
 #   report   writes the issues, and checks in                this repository's issues
 on:
   schedule:
@@ -74,7 +74,7 @@ jobs:
           scripts/plan "$RUNNER_TEMP/clones" results/state.json > results/plan.json
           cat results/plan.json
           echo "mode=$(jq -r .mode results/plan.json)" >> "$GITHUB_OUTPUT"
-          echo "repos=$(jq -c '[.home, (.repos[] | select(.kind == "rust") | .name)]' repos.json)" >> "$GITHUB_OUTPUT"
+          echo "repos=$(jq -c '[.home, .repos[].name]' repos.json)" >> "$GITHUB_OUTPUT"
           mkdir results/docs && scripts/graph "$RUNNER_TEMP/clones" text > results/docs/graph.md
       - name: Look for what needs the maintainer
         env:
@@ -279,6 +279,11 @@ jobs:
           permission-issues: write
           permission-workflows: write
       - run: mkdir -p results/out && scripts/open "$REPO" results/plan.json results/out
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+          REPO: ${{ matrix.repo }}
+      - name: Merge the routine updates of files with an owner
+        run: scripts/merge "$REPO"
         env:
           GH_TOKEN: ${{ steps.app.outputs.token }}
           REPO: ${{ matrix.repo }}

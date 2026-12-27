@@ -177,10 +177,12 @@ These still need the maintainer: a release that isn't for a new framework, a cha
 
 **This changed after Phase 4.** The first decision was lock files and Rust only. The first day showed that this left most of Renovate's pull requests to the maintainer, one line each. The first week showed the same for repairs and for breaking versions that no user sees. The first framework release showed it for the framework: five pull requests that passed everything, and each waited for the maintainer. They then dropped the rule that nothing publishes without them, for maintenance.
 
+**Files with an owner.** `age` runs from the pull request itself, so it can't judge a change of the checks or the workflows. `scripts/merge` in the daily run does, from here. It merges the bot's copies of `shared/` when they are what `shared/` holds, and Renovate's updates that change only versions. An Action's new commit has to be the one of its tag. For this, the bot can bypass the second rule below, in a pull request. It can't bypass the first.
+
 **Branch rules,** two in each repository:
 
 1. Each change is a pull request and passes all checks. Nobody can bypass this, the maintainer included.
-2. A code owner approves it. The maintainer can bypass this one in a pull request, because GitHub doesn't let authors approve their own.
+2. A code owner approves it. The maintainer can bypass this one in a pull request, because GitHub doesn't let authors approve their own. So can the bot.
 
 `CODEOWNERS` starts with `*`, which gives each file an owner. Then `*.rs` and `*.md` take it from code and documents, the lines with a path give it back to the files that hold rules, and the last lines take it from the five files of versions. What has no owner, `age` decides.
 
@@ -198,7 +200,7 @@ The model may edit other tests, because Tenantry's move to framework 0.4 needed 
 
 **The bot and `AGENTS.md`.** Those files let agents that work at the maintainer's request merge and release their own pull requests. That permission doesn't cover the bot, and doesn't let an agent approve the bot's pull requests. GitHub can't enforce the second part, because agents act as the maintainer. Each `AGENTS.md` will say it.
 
-**Rejected.** No unattended merges, so routine updates pile up. Everything that passes, which would include workflow files that run with keys.
+**Rejected.** No unattended merges, so routine updates pile up. Everything that passes, which would include any change of a workflow that runs with keys.
 
 **Cost.** If a check breaks, nothing merges until it is fixed or the rule is turned off.
 
@@ -228,7 +230,7 @@ The model may edit other tests, because Tenantry's move to framework 0.4 needed 
 - **Publishing builds nothing.** The publish job uses `--no-verify`, because the check job already built the package. A build script therefore never runs beside the token.
 - **Age.** New third-party versions wait 3 days. Cargo enforces this for each package of a lock file from Rust 1.100. Rust 1.99 ignored it in a test. The `age` check in CI is what protects unattended merges.
 - **Exceptions to the age.** Security fixes, the framework and Spatie don't wait.
-- **Actions** are pinned to full commits. Their updates come in one pull request a month for each repository.
+- **Actions** are pinned to full commits. Their updates come in one pull request a month for each repository, and merge by themselves when they change only versions.
 - **Untrusted text.** Upgrade notes reach the model as data, and pull requests as quoted text. The worst result is a bad patch, which still meets the patch check and every test.
 
 **Rejected.** A wait of 7 days: Cargo refuses the whole update while a required version is too new, and the framework releases about weekly.
@@ -283,7 +285,7 @@ While an urgent issue is open, the `age` check fails everywhere, so nothing merg
 
 The current repositories join the same way, secret-loader first.
 
-**evidence-kit.** Renovate also updates the commit of `open-capture` in `lib/opencapture.mjs` and the workflows in `templates/`. Its tests run on each pull request. Nothing merges there unattended, because its README installs from `main`.
+**evidence-kit.** Renovate also updates the commit of `open-capture` in `lib/opencapture.mjs` and the workflows in `templates/`. Its tests run on each pull request. `scripts/merge` merges what changes only versions. Its README installs from `main`, so users get that at once.
 
 **Rejected.** A written checklist. A template repository, which is one more copy that drifts.
 
@@ -339,7 +341,7 @@ The current repositories join the same way, secret-loader first.
 | A shared file has a bug | It reaches each repository by pull request, and each one's CI runs first |
 | Mend ends its free plan | Renovate goes quiet, and an issue opens after 30 days. We run it ourselves, with the same rules |
 | The Claude token ends | An issue opens 30 days before. After that, breaks wait for the maintainer |
-| The App's key is stolen | It can open pull requests and push branches. Code on a branch of Renovate or of the bot can then reach `main` and crates.io, if it passes every check and drops no test. A file of rules can't. Runbook |
+| The App's key is stolen | It can open pull requests and push branches. Code on a branch of Renovate or of the bot can then reach `main` and crates.io, if it passes every check. So can a file of rules, because the bot bypasses the owner's approval. Runbook |
 | A lock file merges just as an urgent issue opens | Possible, because its check already passed. The runbook includes a look at the last merges |
 
 ## Acceptance tests
@@ -413,7 +415,7 @@ Unattended merges stay off until tests 9 to 12 pass.
 - Tenantry, Sourcery: `CONTRIBUTING.md` describes releases by tag.
 - All: `CONTRIBUTING.md` describes the canary, and some say that GitHub enforces nothing.
 
-**The maintainer merges** each pull request that publishes a version for another reason than a new framework, changes a branch rule, or changes a file that holds rules.
+**The maintainer merges** each pull request that publishes a version for another reason than a new framework, changes a branch rule, or changes a file that holds rules by more than a version.
 
 ## Details to review
 

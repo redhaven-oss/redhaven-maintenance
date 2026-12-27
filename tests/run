@@ -353,6 +353,48 @@ is "an upgrade merges when its checks pass" "$(merged success maintenance/larave
 is "an update of Renovate is Renovate's to merge" "$(merged success renovate/rust)" ""
 [[ "$(merged failure renovate/rust)" == *"PATCH repos/o/demo/pulls/7 "*"daily run 1"* ]] || fail "The age check doesn't run again."
 
+# --- scripts/merge -----------------------------------------------------------------------------------
+mkdir -p "$hub/merge"
+old_sha=$(printf 'a%.0s' {1..40}) new_sha=$(printf 'b%.0s' {1..40})
+cat >"$hub/merge/gh" <<'SH'
+#!/usr/bin/env bash
+case "$*" in
+  *"-X PUT"*) echo merged >>"$SENT" ;;
+  *labels=urgent*) echo "${URGENT:-[]}" ;;
+  *check-runs*) echo "{\"check_runs\": [{\"name\": \"passed\", \"conclusion\": \"${CI:-success}\", \"app\": {\"slug\": \"github-actions\"}}]}" ;;
+  *pulls?state*) echo "[{\"number\": 1, \"draft\": false, \"user\": {\"login\": \"${AUTHOR:-renovate[bot]}\"}, \"head\": {\"ref\": \"change\", \"sha\": \"$(git -C "$DEMO" rev-parse change)\"}}]" ;;
+  *commits/v7) echo "{\"sha\": \"${TAG:-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb}\", \"commit\": {\"committer\": {\"date\": \"2024-06-01T00:00:00Z\"}}}" ;;
+esac
+SH
+chmod +x "$hub/merge/gh"
+(
+  cd "$old" && git checkout --quiet -f main && mkdir -p .github/workflows
+  printf 'steps:\n  - uses: actions/checkout@%s # v6\n  - uses: actions/cache@v4\n  - run: make\n    image: mysql:8.4\n' "$old_sha" >.github/workflows/ci.yml
+  echo 'tool==1.0' >requirements.txt
+  git add -A && git commit --quiet -m workflows
+)
+routine() {
+  local change=${!#}
+  (cd "$old" && git checkout --quiet -B change main && eval "$change" && git add -A && git commit --quiet -m change && git checkout --quiet main) || return 1
+  : >"$hub/sent"
+  hubbed PATH="$hub/merge:$PATH" "${@:1:$#-1}" "$root/scripts/merge" demo
+  [ -s "$hub/sent" ]
+}
+action="sed -i 's/$old_sha # v6/$new_sha # v7/' .github/workflows/ci.yml"
+accepts "a new version of an Action" routine "$action"
+accepts "an Action that gets its first pin" routine "sed -i 's/cache@v4/cache@$new_sha # v7/' .github/workflows/ci.yml"
+accepts "an image and a tool" routine "sed -i 's/8.4/9.7/' .github/workflows/ci.yml; echo 'tool==1.1' >requirements.txt"
+rejects "a commit that isn't the tag's" "isn't v7 of actions/checkout" routine TAG=c "$action"
+rejects "an Action from its first day" "actions/checkout v7 is from 2024" routine OLDEST=2024-01-01T00:00:00Z "$action"
+rejects "another Action" "more than versions" routine "sed -i 's|actions/checkout@$old_sha # v6|evil/checkout@$new_sha # v7|' .github/workflows/ci.yml"
+rejects "a changed command" "more than versions" routine "$action; sed -i 's/make/make all/' .github/workflows/ci.yml"
+rejects "a new line" "more or fewer lines" routine "$action; echo '  - run: x' >>.github/workflows/ci.yml"
+rejects "a new workflow" "is new, gone" routine "$action; echo x >.github/workflows/new.yml"
+rejects "an update whose checks fail" "" routine CI=failure "$action"
+rejects "an update while an urgent issue is open" "nothing merges" routine URGENT='[1]' "$action"
+rejects "an update of someone else" "" routine AUTHOR=other "$action"
+rejects "another pull request of the bot" "merges by itself" routine "AUTHOR=redhaven-maintenance[bot]" "$action"
+
 # --- scripts/setup --------------------------------------------------------------------------------
 accepts "the setup makes everything once, in order, and shows no key" \
   env PYTHONDONTWRITEBYTECODE=1 timeout 60 python3 "$root/tests/setup.py"
