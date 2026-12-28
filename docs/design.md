@@ -242,8 +242,8 @@ The model may edit other tests, because Tenantry's move to framework 0.4 needed 
 | Level | Events |
 | --- | --- |
 | **Urgent:** an issue here, assigned to the maintainer, which GitHub's app pushes to a phone | A key may be stolen. Malicious code is in use |
-| **Normal:** an issue or pull request | A pull request that passed waits for the maintainer for 7 days. The model gave up. A release failed. Spatie is stuck for 7 days. An `=` pin blocks an upgrade. A crate we ship is vulnerable with no compatible fix. The Claude token ends within 30 days. Anything from the watch list in decision 12 |
-| **Recorded:** the status issue | Canary failures, unmaintained crates, failed third-party updates, an allowance that ran out |
+| **Normal:** an issue or pull request | A pull request that passed waits for the maintainer for 7 days. The model gave up. A release failed. Spatie is stuck for 7 days. An `=` pin blocks an upgrade. A crate we ship has a high or critical vulnerability with no compatible fix. The Claude token ends within 30 days. Anything from the watch list in decision 12 |
+| **Recorded:** the status issue | Canary failures, vulnerabilities with a lower rating or none and no compatible fix, unmaintained crates, failed third-party updates, an allowance that ran out |
 
 Each problem has one issue, which closes itself when the problem is gone. An urgent one never closes itself. It gets a comment each day until the maintainer closes it.
 

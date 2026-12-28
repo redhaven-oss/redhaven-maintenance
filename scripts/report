@@ -75,7 +75,7 @@ while IFS=$'\t' read -r number urgent key; do
   if [ "$urgent" = true ]; then
     change -X POST "$repo/issues/$number/comments" -f "body=@$maintainer This is still open. Close it when the runbook is done."
   elif [ "${PARTIAL:-false}" = false ] && ! jq -e --arg key "$key" 'any(.[]; .key == $key)' <<<"$wanted" >/dev/null; then
-    change -X POST "$repo/issues/$number/comments" -f "body=The run of $today no longer finds this problem."
+    change -X POST "$repo/issues/$number/comments" -f "body=The run of $today finds no problem here that needs the maintainer. If something is left, the status issue lists it."
     change -X PATCH "$repo/issues/$number" -f state=closed
   fi
 done < <(jq -r '.[] | [.number, .urgent, (.body | capture("<!-- key: (?<key>[^\n]*) -->").key)] | @tsv' <<<"$open")

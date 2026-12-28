@@ -91,10 +91,27 @@ malicious() {
   done
 }
 
+# How bad the fault `$1` is: `low`, `medium`, `high`, `critical`, or nothing if nobody rated it. The
+# other arguments are its names elsewhere. `cargo audit` prints a rating, but its JSON has none.
+rating() {
+  local id=$1 name found
+  shift
+  found=$(awk -v id="$id" '$1 == "ID:" { at = $2 } $1 == "Severity:" && at == id { gsub(/[()]/, "", $3); print $3; exit }' "$temp/ratings")
+  for name in "$@"; do
+    if [ -n "$found" ]; then break; fi
+    case $name in
+      GHSA-*) found=$(gh api "advisories/$name" --jq '.severity | select(. != "unknown")' 2>/dev/null) || found= ;;
+      CVE-*) found=$(gh api "advisories?cve_id=$name" --jq '.[0].severity // empty | select(. != "unknown")' 2>/dev/null) || found= ;;
+    esac
+  done
+  echo "$found"
+}
+
 # Crates with a known fault. A fix that fits comes with Renovate, so only what stays after an update
-# counts, and only in what users get.
+# counts, and only in what users get. Only a high or critical one is worth an issue, because nobody
+# here can fix it. The others are lines of the status issue.
 faults() {
-  local name=$1 lock at="$temp/audit/$1" shipped
+  local name=$1 lock at="$temp/audit/$1" shipped rated as names
   mkdir -p "$at"
   git -C "$clones/$name" archive HEAD | tar -x -C "$at"
   while read -r lock; do
@@ -106,15 +123,19 @@ faults() {
       cargo tree --quiet --manifest-path "$manifest" --package "$crate" --all-features --edges normal,build --target all --prefix none --format '{p}'
     done | awk '{print $1 "@" substr($2, 2)}' | sort -u)
     cargo audit --json --file "$at/$lock" >"$temp/report" 2>"$temp/error" || [ -s "$temp/report" ] || fail "cargo audit failed: $(cat "$temp/error")"
+    cargo audit --no-fetch --color never --file "$at/$lock" >"$temp/ratings" 2>/dev/null || true
     jq -r '(.vulnerabilities.list[] | ["fault", .]), (.warnings[][] | select(.advisory != null) | ["notice", .])
-      | .[0] as $level | .[1] | [$level, .advisory.id, .package.name + "@" + .package.version, .advisory.title] | @tsv' "$temp/report" |
-      while IFS=$'\t' read -r level id package title; do
+      | .[0] as $level | .[1] | [$level, .advisory.id, .package.name + "@" + .package.version, .advisory.title, (.advisory.aliases // [] | join(" "))] | @tsv' "$temp/report" |
+      while IFS=$'\t' read -r level id package title names; do
         if handled "$id"; then continue; fi
         if [ "$level" = fault ] && [[ ${title,,} =~ malicious|malware ]]; then
           urgent 3 "$id" "It names $package, in $lock of $name."
         elif [ "$level" = fault ] && grep -qxF "$package" <<<"$shipped"; then
-          finding issue "fault:$name:$id" "$name ships $package, which has a known fault" \
-            "[$id](https://rustsec.org/advisories/$id): $title"$'\n\n'"No version with a fix fits the requirements of $name."
+          read -ra names <<<"$names"
+          rated=$(rating "$id" "${names[@]}")
+          case $rated in high | critical) as=issue ;; *) as=record ;; esac
+          finding "$as" "fault:$name:$id" "$name ships $package, which has a known fault" \
+            "[$id](https://rustsec.org/advisories/$id): $title"$'\n\n'"Its rating: ${rated:-none yet}. No version with a fix fits the requirements of $name."
         else
           finding record "notice:$name:$id" "$name: $package" "[$id](https://rustsec.org/advisories/$id): $title"
         fi

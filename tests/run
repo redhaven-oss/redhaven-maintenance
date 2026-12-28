@@ -399,6 +399,24 @@ rejects "an update while an urgent issue is open" "nothing merges" routine URGEN
 rejects "an update of someone else" "" routine AUTHOR=other "$action"
 rejects "another pull request of the bot" "merges by itself" routine "AUTHOR=redhaven-maintenance[bot]" "$action"
 
+# --- scripts/watch: how bad a fault is --------------------------------------------------------------
+eval "$(sed -n '/^rating() {/,/^}/p' "$root/scripts/watch")"
+printf '%s\n' 'ID:        R-1' 'Severity:  7.5 (high)' '' 'ID:        R-2' '' 'ID:        R-3' 'Severity:  5.5 (medium)' >"$temp/ratings"
+mkdir "$temp/rating-bin"
+cat >"$temp/rating-bin/gh" <<'SH'
+#!/usr/bin/env bash
+case $2 in
+  advisories/GHSA-1) echo critical ;;
+  'advisories?cve_id=CVE-1') echo low ;;
+  *) exit 1 ;;
+esac
+SH
+chmod +x "$temp/rating-bin/gh"
+rated() { PATH="$temp/rating-bin:$PATH" rating "$@"; }
+is "a fault has the rating of the audit" "$(rated R-1 GHSA-1) $(rated R-3)" "high medium"
+is "one without it has the rating of GitHub" "$(rated R-2 GHSA-1) $(rated R-2 GHSA-0 CVE-1)" "critical low"
+is "one that nobody rated has none" "$(rated R-2) $(rated R-2 GHSA-0)" " "
+
 # --- scripts/setup --------------------------------------------------------------------------------
 accepts "the setup makes everything once, in order, and shows no key" \
   env PYTHONDONTWRITEBYTECODE=1 timeout 60 python3 "$root/tests/setup.py"
