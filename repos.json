@@ -44,7 +44,8 @@
       "kind": "rust",
       "owned": {
         ".cargo/mutants.toml": "leaves out two mutants that equal the code",
-        ".github/workflows/oracle.yml": "runs its own oracle"
+        ".github/workflows/oracle.yml": "runs its own oracle",
+        "scripts/s3-emulator": "tests its S3 example on AWS Emulator"
       }
     },
     {
