@@ -56,6 +56,7 @@ accepts "a manifest that the patterns leave out" patched "echo >Cargo.toml" '*.r
 rejects "a new allow" "[allow(dead_code)]" patched "sed -i '1i #[allow(dead_code)]' src/lib.rs"
 rejects "a new allow over lines, in a cfg_attr" "cfg_attr(test,allow(unused))" patched "sed -i '1i #[cfg_attr(\n test,\n allow(unused)\n)]' src/lib.rs"
 rejects "a new allow for the crate" "[allow(unused)]" patched "sed -i '1i #![allow(unused)]' src/lib.rs"
+rejects "a new ignore" "[ignore]" patched "sed -i '5i #[ignore]' tests/a.rs"
 rejects "a new skip of mutants" "[mutants::skip]" patched "sed -i '1i #[mutants::skip]' src/lib.rs"
 rejects "a test that a cfg leaves out" "[cfg(any())]" patched "sed -i '5i #[cfg(any())]' tests/a.rs"
 rejects "a renamed test" "disappear: second" patched "sed -i 's/fn second/fn other/' tests/a.rs"
