@@ -49,11 +49,12 @@ locks() { git -C "$into" ls-files '*Cargo.lock'; }
 # The versions of a crate in a lock file, the oldest first.
 locked() { grep -A1 "^name = \"$1\"\$" "$into/$2" | sed -nE 's/^version = "(.*)"$/\1/p' | sort -V || true; }
 manifests() { git -C "$into" ls-files -z '*Cargo.toml'; }
-# Asks for `$2` of the crate `$1` in each manifest, unless the requirement is an `=` pin.
+# Asks for `$2` of the crate `$1` in each manifest and in each README, unless the requirement is an `=`
+# pin, or names a version of that line already.
 require() {
-  manifests | CRATE=$1 WANT=$2 xargs -0 perl -pi -e '
-    s/^(\Q$ENV{CRATE}\E = (?:\{[^\n]*?\bversion = )?")(?!=)[^"]+"/$1$ENV{WANT}"/;
-    s/^([\w-]+ = \{[^\n]*?\bpackage = "\Q$ENV{CRATE}\E"[^\n]*?\bversion = ")(?!=)[^"]+"/$1$ENV{WANT}"/;'
+  git -C "$into" ls-files -z '*Cargo.toml' '*README.md' | CRATE=$1 WANT=$2 xargs -0 perl -pi -e '
+    s/^(\Q$ENV{CRATE}\E = (?:\{[^\n]*?\bversion = )?")(?!=|\Q$ENV{WANT}\E[."])[^"]+"/$1$ENV{WANT}"/;
+    s/^([\w-]+ = \{[^\n]*?\bpackage = "\Q$ENV{CRATE}\E"[^\n]*?\bversion = ")(?!=|\Q$ENV{WANT}\E[."])[^"]+"/$1$ENV{WANT}"/;'
 }
 
 [ ! -e "$into" ] || fail "$into exists. Name a new folder for the checkouts."
@@ -111,6 +112,12 @@ else
   if [ "$(line "$before")" != "$(line "$version")" ]; then
     for crate in $crates; do require "$crate" "$(line "$version")"; done
   fi
+  # An application gives the framework layers of `tracing`, so these crates move with it. Renovate
+  # leaves them alone.
+  while read -r crate want; do
+    if [ -n "$crate" ]; then require "$crate" "$(line "$want")"; fi
+  done < <(versions_of laravel-rust | jq -r --arg version "$version" 'select(.vers == $version) | .deps[]
+    | select(.kind == "normal" and (.name | test("^(tracing|opentelemetry)"))) | "\(.name) \(.req | ltrimstr("^"))"')
 
   # The crates of the other repositories: the version that this run made, or else the newest one.
   packages=$(cargo metadata --no-deps --format-version 1 | jq -r '.packages[].name')
@@ -165,8 +172,7 @@ else
     # What the documents say about versions.
     if [ "$breaks" = true ]; then
       git ls-files -z '*README.md' | FROM=$(line "$before") TO=$(line "$version") xargs -0 -r perl -pi -e '
-        s/(`laravel-rust` )\Q$ENV{FROM}\E\b/$1$ENV{TO}/g;
-        s/^(laravel-rust = (?:\{ version = )?")\Q$ENV{FROM}\E"/$1$ENV{TO}"/;'
+        s/(`laravel-rust` )\Q$ENV{FROM}\E\b/$1$ENV{TO}/g;'
       while IFS=$'\t' read -r crate old manifest; do
         new=$(jq -r --arg crate "$crate" '.[$crate] // empty' <<<"$releases")
         [ -n "$new" ] || continue
