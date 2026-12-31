@@ -73,7 +73,38 @@ echo '# mine' >>"$into/scripts/semver"
 rejects "an edited shared file" "Change it in" "$into/scripts/shared-files"
 "$root/scripts/sync" secret-loader "$into"
 accepts "the edited file after a sync" "$into/scripts/shared-files"
+[ ! -e "$into/readme" ] || fail "A repository without the crate readme/ gets its files, and publishes them."
+mkdir "$into/readme" && touch "$into/readme/Cargo.toml" && "$root/scripts/sync" secret-loader "$into"
+accepts "the example check in a repository with the crate readme/" grep -q ' readme/tests/examples.rs$' "$into/.github/shared.sha256"
 if grep -rn '{{' "$into" --include='*' | grep -v '\${{'; then fail "A placeholder is left."; fi
+
+# --- shared/readme/tests/examples.rs, and its issue ------------------------------------------------
+into=$temp/clones/examples
+mkdir -p "$into/readme/tests" "$into/src" && cp "$root/shared/readme/tests/examples.rs" "$into/readme/tests/"
+touch "$into/src/lib.rs"
+printf '[workspace]\nmembers = ["readme"]\n[package]\nname = "examples"\nedition = "2024"\n' >"$into/Cargo.toml"
+printf '[package]\nname = "examples-readme"\nedition = "2024"\n[dev-dependencies]\nproc-macro2 = { version = "1", features = ["span-locations"] }\n' >"$into/readme/Cargo.toml"
+printf '#[test]\nfn adds() {\n    let sum = 1 + 1;\n    assert_eq!(sum, 2);\n}\n' >"$into/readme/tests/readme.rs"
+compiled() { printf '```rust\n%s\n```\n' "$1" >"$into/README.md" && cargo test --quiet --manifest-path "$into/readme/Cargo.toml"; }
+accepts "an example that is code of readme/" compiled 'let sum = 1 + 1;'
+rejects "an example that differs from the code" 'README.md:2 has a Rust example that no file of readme/ has. The nearest code differs from it at `3`' compiled 'let sum = 1 + 3;'
+eval "$(sed -n '/^examples() {/,/^}/p' "$root/scripts/watch")"
+export FINDINGS=$temp/examples.jsonl
+issues() { : >"$FINDINGS" && clones=$temp/clones examples examples && jq -r '"\(.level) \(.key)"' "$FINDINGS"; }
+is "a crate readme/ that cargo test leaves out gets an issue" "$(issues)" "issue examples:examples"
+sed -i 's/^members.*/&\ndefault-members = [".", "readme"]/' "$into/Cargo.toml"
+is "one that cargo test runs gets none" "$(issues)" ""
+
+# --- shared/.claude/hooks/check-before-stop --------------------------------------------------------
+into=$temp/hook
+mkdir -p "$into/scripts"
+printf '#!/usr/bin/env bash\necho checked && exit 1\n' >"$into/scripts/check" && chmod +x "$into/scripts/check"
+echo one >"$into/README.md"
+git -C "$into" init -q && git -C "$into" add -A && git -C "$into" commit -qm main
+stops() { CLAUDE_PROJECT_DIR=$into "$root/shared/.claude/hooks/check-before-stop" <<<'{}'; }
+is "the stop hook leaves a clean tree alone" "$(stops)" ""
+echo two >"$into/README.md"
+accepts "it runs the checks after a change of the README" grep -q '"decision": "block"' <(stops)
 
 # --- shared/scripts/lock-age -----------------------------------------------------------------------
 into=$temp/age

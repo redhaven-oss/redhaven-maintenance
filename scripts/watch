@@ -205,12 +205,26 @@ permission() {
     finding issue "permission:$1" "$1 doesn't tell its agents what they may merge and release" "$lacks"
 }
 
+# The crate that compiles the Rust examples of the READMEs. `cargo test` runs the default members alone.
+examples() {
+  cargo metadata --no-deps --format-version 1 --manifest-path "$clones/$1/Cargo.toml" |
+    jq -e 'any(.workspace_default_members[]; test("/readme#"))' >/dev/null ||
+    finding issue "examples:$1" "$1 doesn't compile the Rust examples of its README" "$(
+      echo "So an example there can be wrong, and no check fails. To compile them, as [tenantry](https://github.com/$owner/tenantry/tree/main/readme) does:"
+      echo
+      echo "1. Add a crate \`readme/\` with \`publish = false\` to \`members\` and \`default-members\` of the workspace. Its dev-dependencies hold \`proc-macro2\` with the feature \`span-locations\`."
+      echo "2. Run \`scripts/sync $1 path/to/$1\` of this repository. It adds the check \`readme/tests/examples.rs\`."
+      echo "3. Write each example that \`cargo test\` then names into \`readme/tests/\`, with real code around it."
+    )"
+}
+
 malicious
 for name in $(jq -r '.repos[].name' "$config"); do
   keys "$name"
   schedules "$name"
   permission "$name"
   if [ "$(kind_of "$name")" = rust ]; then
+    examples "$name"
     releases "$name"
     faults "$name"
   else
