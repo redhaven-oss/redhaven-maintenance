@@ -17,6 +17,8 @@
 - `redhaven-sourcery` uses `laravel-rust`
 - `redhaven-sourcery` uses `laravel-rust` for dev
 - `redhaven-sourcery` uses `redhaven-tenant-contract`
+- `sourcery-showcase` (not published) uses `laravel-rust`
+- `sourcery-showcase` (not published) uses `redhaven-tenantry`
 
 ## conveyance
 
