@@ -37,4 +37,6 @@ The daily run skips itself until the App exists. When the Claude token is about 
 
 **To pay by API instead of by subscription,** make a federation rule for this repository and the environment `model` in the Claude Console. Put its numbers in the variables `ANTHROPIC_FEDERATION_RULE_ID`, `ANTHROPIC_ORGANIZATION_ID` and `ANTHROPIC_SERVICE_ACCOUNT_ID`, and set the variable `MODEL_AUTH` to `api`.
 
+**To let a pull request loosen a guardrail,** such as one that deletes a test or allows a lint, set the label `loosening-approved` on it. Without the label it can't merge, and the check lists what it loosens. Only you set it. The issue "Status of the maintenance" lists each pull request that has it.
+
 **To stop the merges without you,** open an issue here with the label `urgent`. The next pull requests then wait until you close it.

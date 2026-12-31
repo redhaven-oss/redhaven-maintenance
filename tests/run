@@ -113,6 +113,90 @@ is "the stop hook leaves a clean tree alone" "$(stops)" ""
 echo two >"$into/README.md"
 accepts "it runs the checks after a change of the README" grep -q '"decision": "block"' <(stops)
 
+# --- shared/scripts/loosened ------------------------------------------------------------------------
+into=$temp/loosened
+mkdir -p "$into"/{src,tests,scripts,contract,.github/workflows,.cargo} "$temp/loosened-bin"
+cd "$into"
+git init -q
+printf '#![deny(missing_docs, clippy::panic)]\npub fn one() -> u8 {\n    1\n}\n' >src/lib.rs
+printf '#[test]\nfn first() {\n    assert_eq!(1, 1);\n    assert!(true);\n}\n\n#[laravel::test(flavor = "x")]\nasync fn second() {\n    assert!(true);\n}\n' >tests/a.rs
+printf '[package]\nname = "a"\n[lints.rust]\nunsafe_code = "forbid"\n[lints.clippy]\npedantic = { level = "warn", priority = -1 }\n' >Cargo.toml
+printf 'allow-panic-in-tests = true\ndisallowed-methods = [\n  { path = "std::thread::spawn", reason = "x" },\n  "std::env::set_var",\n]\n' >clippy.toml
+printf 'exclude_re = ["a"]\n' >.cargo/mutants.toml
+printf '#!/usr/bin/env bash\ncargo clippy --all-targets -- -D warnings\ncargo test\n' >scripts/check
+printf '* @me\n*.rs\n/clippy.toml @me\n/scripts/ @me\n/old @me\n' >.github/CODEOWNERS
+echo >old
+cat >.github/workflows/tests.yml <<'YML'
+on:
+  pull_request:
+
+jobs:
+  tests:
+    timeout-minutes: 10
+    steps:
+      - run: scripts/check
+  passed:
+    needs: [semver, tests]
+YML
+git add -A && git commit -qm before
+cat >"$temp/loosened-bin/gh" <<'SH'
+#!/usr/bin/env bash
+printf '%s\n' bug ${LABELED:-}
+SH
+chmod +x "$temp/loosened-bin/gh"
+loosened() {
+  (cd "$into" && git checkout -q -B change main && eval "${*: -1}" && git add -A && git commit -qm change --allow-empty &&
+    env PATH="$temp/loosened-bin:$PATH" GITHUB_REPOSITORY=o/r "${@:1:$#-1}" "$root/shared/scripts/loosened" main)
+}
+accepts "new code and a new test" loosened "printf '#[cfg(unix)]\npub fn two() {}\n' >>src/lib.rs; printf '#[test]\n#[ignore = \"slow\"]\nfn third() {}\n' >tests/b.rs"
+accepts "a field that serde skips" loosened "printf 'pub struct A {\n    #[serde(skip)]\n    a: u8,\n}\n' >>src/lib.rs"
+accepts "tests that move to another file" loosened "git mv tests/a.rs tests/b.rs"
+accepts "a test with another name" loosened "sed -i 's/fn second/fn other/' tests/a.rs"
+accepts "one more assertion" loosened "sed -i 's/    assert!(true);/&\n&/' tests/a.rs"
+rejects "an allowed lint" 'allow(dead_code)' loosened "sed -i '1i #![allow(dead_code)]' src/lib.rs"
+rejects "an expected lint with a reason, over lines" 'expect(clippy::panic)' loosened "printf '#[expect(\n    clippy::panic,\n    reason = \"a (good) one, in \\\\\n        [brackets\",\n)]\nfn two() {}\n' >>src/lib.rs"
+rejects "an allow in a cfg_attr" 'allow(unused)' loosened "sed -i '2i #[cfg_attr(test, allow(unused))]' src/lib.rs"
+rejects "a skip of the mutants" 'mutants::skip' loosened "sed -i '2i #[mutants::skip]' src/lib.rs"
+rejects "a lint of the library that goes" 'src/lib.rs no longer has `deny(clippy::panic)`' loosened "sed -i 's/, clippy::panic//' src/lib.rs"
+rejects "a test that goes" 'gone: `second`' loosened "sed -i '7,\$d' tests/a.rs"
+rejects "a file of tests that goes" 'gone: `first`, `second`' loosened "rm tests/a.rs"
+rejects "a test that becomes a comment" 'gone: `second`' loosened "sed -i '7,\$s|^|// |' tests/a.rs"
+rejects "an existing test that is ignored" 'The test `first` no longer runs' loosened "sed -i '1i #[ignore]' tests/a.rs"
+rejects "an existing test that a cfg leaves out" 'The test `first` no longer runs' loosened "sed -i '2i #[cfg(windows)]' tests/a.rs"
+rejects "a test with fewer assertions" 'The test `first` has fewer' loosened "sed -i 4d tests/a.rs"
+rejects "a lower lint" 'clippy::pedantic` from warn to allow' loosened "sed -i 's/\"warn\"/\"allow\"/' Cargo.toml"
+rejects "a lint that goes" 'rust::unsafe_code` from forbid to nothing' loosened "sed -i 3,4d Cargo.toml"
+rejects "a new lint that is allowed" 'clippy::panic` from its default to allow' loosened "echo 'panic = \"allow\"' >>Cargo.toml"
+accepts "a stricter lint and a new ban" loosened "sed -i 's/\"warn\"/\"deny\"/' Cargo.toml; sed -i 's/  \"std::env/  \"std::env::remove_var\",\n&/' clippy.toml"
+rejects "a ban that goes" 'clippy.toml no longer bans `std::thread::spawn`' loosened "sed -i /thread/d clippy.toml"
+rejects "a clippy.toml that hides the bans" 'contract/clippy.toml no longer bans' loosened "echo 'allow-panic-in-tests = true' >contract/clippy.toml"
+rejects "a higher threshold" 'too-many-lines-threshold' loosened "sed -i '1i too-many-lines-threshold = 900' clippy.toml"
+rejects "a mutant that is left out" 'exclude_re' loosened "sed -i 's/\"a\"/\"a\", \"b\"/' .cargo/mutants.toml"
+rejects "a file of rules without its owner" 'no longer has the line `/clippy.toml @me`' loosened "sed -i /clippy/d .github/CODEOWNERS"
+rejects "a file of rules whose owner is taken" 'takes the owner of `clippy.toml`' loosened "echo clippy.toml >>.github/CODEOWNERS"
+accepts "an owner of a file that is gone" loosened "rm old; sed -i /old/d .github/CODEOWNERS"
+rejects "a check that goes" 'scripts/check no longer runs `cargo test`' loosened "sed -i '/^cargo test/d' scripts/check"
+rejects "a check without its flags" 'no longer runs `cargo clippy' loosened "sed -i 's/ -- -D warnings//' scripts/check"
+rejects "a check that leaves tests out" 'no longer runs `cargo test`' loosened "sed -i 's/^cargo test/& --workspace --exclude a/' scripts/check"
+accepts "a check of more" loosened "sed -i 's/^cargo test/& --workspace/' scripts/check"
+rejects "a check whose failure is ignored" 'ignores a failure' loosened "sed -i 's/^cargo test/& || true/' scripts/check"
+rejects "a step whose failure is ignored" 'ignores a failure' loosened "sed -i 's/      - run.*/&\n        continue-on-error: true/' .github/workflows/tests.yml"
+rejects "a job that no longer counts" 'no longer needs `semver`' loosened "sed -i 's/semver, //' .github/workflows/tests.yml"
+rejects "a longer timeout" 'timeout of the job `tests`' loosened "sed -i 's/: 10/: 20/' .github/workflows/tests.yml"
+rejects "a workflow that no longer runs on a pull request" 'no longer runs on a pull request' loosened "sed -i 's/pull_request/push/' .github/workflows/tests.yml"
+rejects "a manifest that nobody can read" "can't be read" loosened "echo '[' >>Cargo.toml"
+rejects "a loosened guardrail, with another label" "An agent never sets it" loosened PR=1 "sed -i /thread/d clippy.toml"
+accepts "a loosened guardrail that the maintainer lets through" loosened PR=1 LABELED=loosening-approved "sed -i /thread/d clippy.toml"
+cd "$root"
+# This repository's own guardrails.
+own=$temp/own
+git clone -q "$root" "$own" 2>/dev/null
+own() { (cd "$own" && git checkout -q -B change "$1" && eval "$2" && git add -A && git commit -qm change && "$root/shared/scripts/loosened" "$1"); }
+start=$(git -C "$own" rev-parse HEAD)
+rejects "a test of this repository that goes" 'no longer has the tests `a new ignore`' own "$start" "sed -i '/^rejects \"a new ignore\"/d' tests/run"
+rejects "a branch rule with one more bypass" 'changes a branch rule' own "$start" "sed -i 's/bypass_actors: \[\]/bypass_actors: [1]/' scripts/setup-repo"
+accepts "a new branch rule" own "$start" "printf 'jq -n \x27{\n  name: \"Tags\"}\x27 | ruleset\n' >>scripts/setup-repo"
+
 # --- shared/scripts/lock-age -----------------------------------------------------------------------
 into=$temp/age
 mkdir -p "$into"/{scripts,.github} "$temp/age-bin"
@@ -472,6 +556,19 @@ rated() { PATH="$temp/rating-bin:$PATH" rating "$@"; }
 is "a fault has the rating of the audit" "$(rated R-1 GHSA-1) $(rated R-3)" "high medium"
 is "one without it has the rating of GitHub" "$(rated R-2 GHSA-1) $(rated R-2 GHSA-0 CVE-1)" "critical low"
 is "one that nobody rated has none" "$(rated R-2) $(rated R-2 GHSA-0)" " "
+
+# --- scripts/watch: who loosened a guardrail ----------------------------------------------------------
+eval "$(sed -n '/^loosenings() {/,/^}/p' "$root/scripts/watch")"
+cat >"$temp/rating-bin/gh" <<'SH'
+#!/usr/bin/env bash
+[[ $2 == *'/demo/issues?labels=loosening-approved&state=all'* ]] || exit 1
+echo '[{"number": 1, "title": "An issue", "state": "open"}, {"number": 2, "title": "Delete a test", "state": "closed", "pull_request": {"merged_at": "2026-01-01"}},
+  {"number": 3, "title": "Allow a lint", "state": "open", "pull_request": {"merged_at": null}}]'
+SH
+: >"$FINDINGS"
+PATH="$temp/rating-bin:$PATH" loosenings demo
+is "the status issue lists each pull request with the label" "$(jq -r '"\(.level) \(.key) \(.body | capture("the (?<state>\\w+) pull").state)"' "$FINDINGS")" \
+  $'record loosened:demo#2 merged\nrecord loosened:demo#3 open'
 
 # --- scripts/permission-check, and its issue --------------------------------------------------------
 into=$temp/clones/demo

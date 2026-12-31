@@ -107,7 +107,7 @@ Without `ignorePresets`, Renovate skips `examples/`. `"ignorePaths": []` doesn't
 
 | File | Shared by |
 | --- | --- |
-| `.claude/settings.json`, `scripts/rules-changed`, `.claude/hooks/check-before-stop` | all five |
+| `.claude/settings.json`, `scripts/rules-changed`, `scripts/loosened`, `.claude/hooks/check-before-stop` | all five |
 | `scripts/semver`, `scripts/mutants-in-diff`, `mutants.yml`, `.cargo/mutants.toml`, `.config/nextest.toml` | each repository whose copy already matches, two to four of them |
 | `scripts/publish`, `release.yml` | sourcery, conveyance, secret-loader |
 | `readme/tests/examples.rs` | each repository with the crate `readme/`. Elsewhere Cargo would publish the file with the crate around it, so `scripts/sync` leaves it out. It also checks that each README names the framework's version in `Cargo.lock`, in the words that `scripts/upgrade` updates |
@@ -197,6 +197,10 @@ These still need the maintainer: a release that isn't for a new framework, a cha
 
 The model may edit other tests, because Tenantry's move to framework 0.4 needed that. These rules would have accepted that move: no test disappeared, and nothing was silenced. The text of a framework's pull request lists such edits first.
 
+**A guardrail doesn't get weaker unseen.** `scripts/loosened` runs in `age` on each pull request of a person or an agent, and in `passed` here, because most guardrails of the Rust repositories start in `shared/`. It fails when a lint is allowed or lowered, a test is gone, ignored or has fewer assertions, a ban or an owner is gone, a check no longer runs, or a timeout grows. The maintainer sets the label `loosening-approved` to let one through, and the status issue lists each pull request that has it. The version of the main branch judges, so a pull request can't change its own judge.
+
+It is less strict than the patch check in one way: new code may have a `cfg`, and a new test an `ignore`, because neither makes an existing check weaker. It can't see a weaker rule in the code of `tests/architecture.rs`, of a model or of a script, or a longer wait in a test. For those, `scripts/rules-changed` still warns about each file that holds rules. GitHub can't tell the maintainer from an agent that acts as them, so an agent could set the label. The list in the status issue shows that.
+
 **The cost of unattended repairs.** Code that Claude wrote can be on crates.io before anyone reads it. A version there can be yanked, but never replaced. What no test covers, users can find first.
 
 **The bot and `AGENTS.md`.** Those files let agents that work at the maintainer's request merge and release their own pull requests. That permission doesn't cover the bot, and doesn't let an agent approve the bot's pull requests. GitHub can't enforce the second part, because agents act as the maintainer. Each `AGENTS.md` will say it.
@@ -244,7 +248,7 @@ The model may edit other tests, because Tenantry's move to framework 0.4 needed 
 | --- | --- |
 | **Urgent:** an issue here, assigned to the maintainer, which GitHub's app pushes to a phone | A key may be stolen. Malicious code is in use |
 | **Normal:** an issue or pull request | A pull request that passed waits for the maintainer for 7 days. The model gave up. A release failed. Spatie is stuck for 7 days. An `=` pin blocks an upgrade. A crate we ship has a high or critical vulnerability with no compatible fix. The Claude token ends within 30 days. Anything from the watch list in decision 12 |
-| **Recorded:** the status issue | Canary failures, vulnerabilities with a lower rating or none and no compatible fix, unmaintained crates, failed third-party updates, an allowance that ran out |
+| **Recorded:** the status issue | Canary failures, vulnerabilities with a lower rating or none and no compatible fix, unmaintained crates, failed third-party updates, an allowance that ran out, pull requests with the label `loosening-approved` |
 
 Each problem has one issue, which closes itself when the problem is gone. An urgent one never closes itself. It gets a comment each day until the maintainer closes it.
 

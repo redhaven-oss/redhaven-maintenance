@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Changes the settings of a repository on GitHub, with the maintainer's own login:
 #   scripts/setup-repo sourcery
-# It makes the two branch rules, turns on the security alerts, the secret scanning and auto-merge, and
-# makes the environment `release`, which only main can use. It is safe to run again. No workflow runs
+# It makes the two branch rules and the label `loosening-approved`, turns on the security alerts, the
+# secret scanning and auto-merge, and makes the environment `release`, which only main can use. It is safe to run again. No workflow runs
 # it, and it reads no key.
 set -euo pipefail
 . "$(dirname "$0")/lib"
@@ -67,6 +67,13 @@ while IFS=$'\t' read -r id old; do
       gh api -X PUT "$repo/rulesets/$id" --input - >/dev/null
   fi
 done < <(gh api "$repo/rulesets" --jq '.[] | select(.target == "branch" and .enforcement == "active" and .name != "Checks" and .name != "Owner") | [.id, .name] | @tsv')
+
+if [ "$kind" != node ]; then
+  gh api "$repo/labels/loosening-approved" --silent 2>/dev/null ||
+    gh api -X POST "$repo/labels" --silent -f name=loosening-approved -f color=d93f0b \
+      -f description="The maintainer lets this pull request loosen a guardrail. An agent never sets it."
+  echo "The label loosening-approved is there."
+fi
 
 gh api -X PUT "$repo/vulnerability-alerts"
 gh api -X PATCH "$repo" --input - >/dev/null <<'JSON'
