@@ -197,10 +197,19 @@ unreleased() {
   fi
 }
 
+# What an agent may merge there, and what it asks about first. It isn't in `scripts/join-check`, because
+# a gap there stops the upgrades of the repository, and they don't need this.
+permission() {
+  local lacks
+  lacks=$("$root/scripts/permission-check" "$clones/$1") ||
+    finding issue "permission:$1" "$1 doesn't tell its agents what they may merge and release" "$lacks"
+}
+
 malicious
 for name in $(jq -r '.repos[].name' "$config"); do
   keys "$name"
   schedules "$name"
+  permission "$name"
   if [ "$(kind_of "$name")" = rust ]; then
     releases "$name"
     faults "$name"

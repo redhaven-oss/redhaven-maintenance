@@ -9,6 +9,7 @@ mapfile -t scripts < <(grep -lE '^#!/usr/bin/env bash|^# shellcheck shell=bash' 
 shellcheck --exclude=SC1091,SC2154,SC2034,SC2016 "${scripts[@]}"
 actionlint
 scripts/check-workflows .github/workflows
+scripts/permission-check .
 
 # The shared files as a repository gets them.
 copy=$(mktemp -d)

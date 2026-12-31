@@ -417,6 +417,30 @@ is "a fault has the rating of the audit" "$(rated R-1 GHSA-1) $(rated R-3)" "hig
 is "one without it has the rating of GitHub" "$(rated R-2 GHSA-1) $(rated R-2 GHSA-0 CVE-1)" "critical low"
 is "one that nobody rated has none" "$(rated R-2) $(rated R-2 GHSA-0)" " "
 
+# --- scripts/permission-check, and its issue --------------------------------------------------------
+into=$temp/clones/demo
+mkdir -p "$into"
+# Checks a repository whose `CLAUDE.md` is `$1`, and whose `AGENTS.md` is this repository's section
+# after the edit `$2`.
+permitted() {
+  printf '%s\n' "$1" >"$into/CLAUDE.md"
+  sed "${2:-}" "$root/CLAUDE.md" >"$into/AGENTS.md"
+  "$root/scripts/permission-check" "$into"
+}
+accepts "the section in AGENTS.md" permitted @AGENTS.md
+accepts "the section in CLAUDE.md" permitted "$(cat "$root/CLAUDE.md")" d
+rejects "a section in a file that Claude doesn't load" "- ## Pull requests" permitted "See AGENTS.md."
+rejects "no section" "- ## Pull requests" permitted @AGENTS.md '/^## /,$d'
+rejects "a section without what needs the maintainer" "- Ask the maintainer first" permitted @AGENTS.md '/^Ask/d'
+rejects "a sentence in another section" "- Ask the maintainer first" permitted @AGENTS.md 's/^Ask/## Other\n\nAsk/'
+rm "$into/CLAUDE.md"
+rejects "a repository without CLAUDE.md" "Copy the section" "$root/scripts/permission-check" "$into"
+eval "$(sed -n '/^permission() {/,/^}/p' "$root/scripts/watch")"
+issues() { : >"$FINDINGS" && clones=$temp/clones permission demo && jq -r '"\(.level) \(.key)"' "$FINDINGS"; }
+is "a repository without the section gets an issue" "$(issues)" "issue permission:demo"
+permitted @AGENTS.md
+is "one with the section gets none" "$(issues)" ""
+
 # --- scripts/setup --------------------------------------------------------------------------------
 accepts "the setup makes everything once, in order, and shows no key" \
   env PYTHONDONTWRITEBYTECODE=1 timeout 60 python3 "$root/tests/setup.py"

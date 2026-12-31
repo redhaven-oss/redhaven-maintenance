@@ -270,6 +270,7 @@ While an urgent issue is open, the `age` check fails everywhere, so nothing merg
 - Renovate opened no pull request anywhere for 30 days
 - a repository can't be read, or crates.io doesn't have the version on `main`
 - evidence-kit has had unreleased changes for 30 days
+- the agents of a repository don't load the section "Pull requests and releases", which `scripts/permission-check` looks for. The bot's work there goes on
 
 **Rejected.** A second repository that watches this one, which can stop for the same reason. A regular "all is well" message, whose absence nobody notices.
 

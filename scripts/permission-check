@@ -1,0 +1,28 @@
+#!/usr/bin/env bash
+# Fails when an agent in the repository in the folder `$1` doesn't load the section "Pull requests and
+# releases", which says what it may merge and release, and what it asks about first:
+# `scripts/permission-check clones/sourcery`. Claude Code loads `CLAUDE.md`, and `AGENTS.md` only when
+# `CLAUDE.md` has the line `@AGENTS.md`.
+set -euo pipefail
+
+into=${1:?name the folder of the repository}
+files=()
+if [ -f "$into/CLAUDE.md" ]; then
+  files+=("$into/CLAUDE.md")
+  if [ -f "$into/AGENTS.md" ] && grep -qx '@AGENTS\.md' "$into/CLAUDE.md"; then files+=("$into/AGENTS.md"); fi
+fi
+section=$(cat /dev/null "${files[@]}" | sed -n '/^## Pull requests and releases$/,/^## /p')
+
+lacks=()
+for sentence in \
+  '## Pull requests and releases' \
+  'The maintainer gives an agent that works at their request this standing permission, for its own pull requests:' \
+  'Ask the maintainer first about new spending, a deletion of data, the disclosure of a security problem, or the direction of the product.' \
+  'A pull request of another person is theirs to decide.'; do
+  grep -qF -- "$sentence" <<<"$section" || lacks+=("- $sentence")
+done
+[ ${#lacks[@]} -eq 0 ] && exit
+echo "An agent here doesn't load these lines of the section \"Pull requests and releases\":"
+printf '%s\n' "${lacks[@]}"
+echo "Copy the section from CLAUDE.md of redhaven-maintenance to CLAUDE.md, or to AGENTS.md with a line \`@AGENTS.md\` in CLAUDE.md."
+exit 1
