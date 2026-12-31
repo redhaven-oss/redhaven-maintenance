@@ -4,9 +4,11 @@ on:
   push:
     branches: [main]
   pull_request:
+    types: [opened, synchronize, reopened, labeled, unlabeled]
 
 permissions:
   contents: read
+  pull-requests: read
 
 jobs:
   # The branch rules ask for this job.
@@ -15,7 +17,16 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          fetch-depth: 0
           persist-credentials: false
+      # The script of the main branch, so that a pull request can't change its own judge.
+      - if: github.event_name == 'pull_request' && github.event.pull_request.user.type != 'Bot'
+        run: |
+          git show "origin/main:shared/scripts/loosened" > "$RUNNER_TEMP/loosened"
+          python3 "$RUNNER_TEMP/loosened"
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
       # shellcheck and actionlint, at the versions that Renovate raises.
       - run: |
           python3 -m venv "$RUNNER_TEMP/tools"
