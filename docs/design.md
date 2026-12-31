@@ -57,7 +57,7 @@ There is no database. State lives in GitHub: pull requests, issues, and one pinn
 
 ### 2. Routine updates: Renovate, hosted by Mend
 
-**Decision.** Renovate's free hosted app updates third-party crates (Spatie's included), npm packages of the showcases, GitHub Actions, database images, Rust, and lock files. Our own script updates the framework and every `redhaven-*` crate, and Renovate ignores those. Neither touches a version that starts with `=`.
+**Decision.** Renovate's free hosted app updates third-party crates (Spatie's included), npm packages of the showcases, GitHub Actions, database images, Rust, and lock files. Our own script updates the framework, every `redhaven-*` crate, and the `tracing` and OpenTelemetry crates that the framework uses, in the manifests and the READMEs. Renovate ignores those. Neither touches a version that starts with `=`.
 
 **Why.** A test run found every nested crate. Our own crates need an order across repositories that Renovate doesn't know.
 
@@ -322,7 +322,7 @@ The current repositories join the same way, secret-loader first.
 | **Model** | Edit a copy of one repository, and run the check command | Reach GitHub, the web, or a key other than its own sign-in |
 | **Patch check** | Reject a patch, or pass it to a pull request | Change a patch so that it passes |
 | **Sync of shared files** | Open a pull request in a repository | Merge it. Change a file that the repository owns |
-| **Renovate** | Open pull requests. Merge the ones that decision 8 allows, with their repairs | Touch the framework, `redhaven-*` or `=` pins. Merge anything in evidence-kit |
+| **Renovate** | Open pull requests. Merge the ones that decision 8 allows, with their repairs | Touch the framework, its `tracing` and OpenTelemetry crates, `redhaven-*` or `=` pins. Merge anything in evidence-kit |
 | **Release workflow** | Publish the version on `main`, and tag it | Choose a version. Run build code beside the token |
 | **`scripts/setup-repo`** | Change settings, with the maintainer's login, when the maintainer runs it | Run in a workflow |
 

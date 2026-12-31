@@ -327,6 +327,24 @@ printf '\n[dependencies]\ntime = { version = "=0.3.34", features = ["parsing"] }
 is "a crate of someone else that fails is not" "$(upgraded outside)" outside
 [[ "$(jq -r .detail "$temp/upgrade/outside.out/demo-pr1.json")" == *"time@0.3.34"* ]] || fail "The detail doesn't name time@0.3.34."
 
+# --- scripts/upgrade: a new framework ---------------------------------------------------------------
+# A crate on the framework before, whose README names the crates of its log layers.
+new=$temp/upgrade/framework
+mkdir -p "$new/src"
+: >"$new/src/lib.rs"
+printf '[package]\nname = "redhaven-demo-of-the-tests"\nversion = "0.1.0"\nedition = "2024"\n\n[dependencies]\nlaravel-rust = "0.6"\n' >"$new/Cargo.toml"
+printf '\n[dev-dependencies]\nopentelemetry_sdk = "0.32"\ntracing-subscriber = "0.3.19"\n' >>"$new/Cargo.toml"
+printf 'It needs `laravel-rust` 0.6.\n\nlaravel-rust = "0.6"\nopentelemetry_sdk = { version = "0.32", features = ["logs"] }\ntracing-subscriber = "0.3"\nserde = "0.9"\n' >"$new/README.md"
+git init --quiet "$new"
+(cd "$new" && cargo generate-lockfile --quiet && git add -A && git commit --quiet -m main)
+jq -n '{id: "framework-1", repo: "framework", kind: "laravel-rust", version: "0.7.0"}' >"$temp/upgrade/framework.json"
+PREPARE=1 CLONE_FROM=$temp/upgrade "$root/scripts/upgrade" "$temp/upgrade/framework.json" "$temp/upgrade/moved" "$temp/upgrade/moved.out" >/dev/null 2>&1 ||
+  fail "The upgrade to a new framework stops."
+moved=$temp/upgrade/moved/framework-1/src
+is "a new framework moves its log layers in the README" "$(<"$moved/README.md")" \
+  $'It needs `laravel-rust` 0.7.\n\nlaravel-rust = "0.7"\nopentelemetry_sdk = { version = "0.33", features = ["logs"] }\ntracing-subscriber = "0.3"\nserde = "0.9"'
+is "and in the manifest, unless its line is right" "$(tail -n 2 "$moved/Cargo.toml")" $'opentelemetry_sdk = "0.33"\ntracing-subscriber = "0.3.19"'
+
 # --- scripts/plan and scripts/open: a repair ---------------------------------------------------------
 # The demo stands in for a repository on GitHub, with one pull request of Renovate that fails.
 (cd "$old" && git checkout --quiet . && git checkout --quiet main && git reset --quiet --hard "$(git rev-parse 'main^{/bad}')")
