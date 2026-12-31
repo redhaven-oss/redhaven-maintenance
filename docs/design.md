@@ -110,7 +110,7 @@ Without `ignorePresets`, Renovate skips `examples/`. `"ignorePaths": []` doesn't
 | `.claude/settings.json`, `scripts/rules-changed`, `.claude/hooks/check-before-stop` | all five |
 | `scripts/semver`, `scripts/mutants-in-diff`, `mutants.yml`, `.cargo/mutants.toml`, `.config/nextest.toml` | each repository whose copy already matches, two to four of them |
 | `scripts/publish`, `release.yml` | sourcery, conveyance, secret-loader |
-| `readme/tests/examples.rs` | each repository with the crate `readme/`. Elsewhere Cargo would publish the file with the crate around it, so `scripts/sync` leaves it out |
+| `readme/tests/examples.rs` | each repository with the crate `readme/`. Elsewhere Cargo would publish the file with the crate around it, so `scripts/sync` leaves it out. It also checks that each README names the framework's version in `Cargo.lock`, in the words that `scripts/upgrade` updates |
 | `scripts/check`, `clippy.toml`, `tests.yml`, `oracle.yml` | nobody: each repository owns its own |
 
 **Rejected.** Reusable workflows, because `scripts/check` and the agent's hook need the files on disk. Shared files with settings, because they are harder to read than copies.
