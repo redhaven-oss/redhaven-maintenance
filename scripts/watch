@@ -218,13 +218,29 @@ examples() {
     )"
 }
 
+# Each pull request that loosened a guardrail with the maintainer's label. An agent acts as the maintainer
+# on GitHub, so the maintainer looks at this list for a label that they didn't set.
+loosenings() {
+  local page number title state
+  for ((page = 1; ; page++)); do
+    gh api "repos/$owner/$1/issues?labels=loosening-approved&state=all&per_page=100&page=$page" >"$temp/page"
+    while IFS=$'\t' read -r number state title; do
+      finding record "loosened:$1#$number" "$1#$number may loosen a guardrail" \
+        "The label \`loosening-approved\` is on the $state pull request [$title](https://github.com/$owner/$1/pull/$number)."
+    done < <(jq -r '.[] | select(.pull_request) | [.number, if .pull_request.merged_at then "merged" else .state end, .title] | @tsv' "$temp/page")
+    if [ "$(jq length "$temp/page")" -lt 100 ]; then break; fi
+  done
+}
+
 malicious
+loosenings "$home"
 for name in $(jq -r '.repos[].name' "$config"); do
   keys "$name"
   schedules "$name"
   permission "$name"
   if [ "$(kind_of "$name")" = rust ]; then
     examples "$name"
+    loosenings "$name"
     releases "$name"
     faults "$name"
   else
