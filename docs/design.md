@@ -110,6 +110,7 @@ Without `ignorePresets`, Renovate skips `examples/`. `"ignorePaths": []` doesn't
 | `.claude/settings.json`, `scripts/rules-changed`, `.claude/hooks/check-before-stop` | all five |
 | `scripts/semver`, `scripts/mutants-in-diff`, `mutants.yml`, `.cargo/mutants.toml`, `.config/nextest.toml` | each repository whose copy already matches, two to four of them |
 | `scripts/publish`, `release.yml` | sourcery, conveyance, secret-loader |
+| `readme/tests/examples.rs` | each repository with the crate `readme/`. Elsewhere Cargo would publish the file with the crate around it, so `scripts/sync` leaves it out |
 | `scripts/check`, `clippy.toml`, `tests.yml`, `oracle.yml` | nobody: each repository owns its own |
 
 **Rejected.** Reusable workflows, because `scripts/check` and the agent's hook need the files on disk. Shared files with settings, because they are harder to read than copies.
@@ -271,6 +272,7 @@ While an urgent issue is open, the `age` check fails everywhere, so nothing merg
 - a repository can't be read, or crates.io doesn't have the version on `main`
 - evidence-kit has had unreleased changes for 30 days
 - the agents of a repository don't load the section "Pull requests and releases", which `scripts/permission-check` looks for. The bot's work there goes on
+- `cargo test` of a Rust repository doesn't run the crate `readme/`, which compiles the Rust examples of its READMEs
 
 **Rejected.** A second repository that watches this one, which can stop for the same reason. A regular "all is well" message, whose absence nobody notices.
 
