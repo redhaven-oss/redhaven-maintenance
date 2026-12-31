@@ -88,6 +88,13 @@ printf '#[test]\nfn adds() {\n    let sum = 1 + 1;\n    assert_eq!(sum, 2);\n}\n
 compiled() { printf '```rust\n%s\n```\n' "$1" >"$into/README.md" && cargo test --quiet --manifest-path "$into/readme/Cargo.toml"; }
 accepts "an example that is code of readme/" compiled 'let sum = 1 + 1;'
 rejects "an example that differs from the code" 'README.md:2 has a Rust example that no file of readme/ has. The nearest code differs from it at `3`' compiled 'let sum = 1 + 3;'
+mkdir -p "$into/framework/src" && touch "$into/framework/src/lib.rs"
+printf '[package]\nname = "laravel-rust"\nversion = "0.7.1"\nedition = "2024"\n' >"$into/framework/Cargo.toml"
+printf 'laravel-rust = { path = "../framework" }\n' >>"$into/readme/Cargo.toml"
+named() { printf 'It needs %s.\n' "$1" >"$into/README.md" && cargo test --quiet --manifest-path "$into/readme/Cargo.toml"; }
+accepts "a README with the framework's version in Cargo.lock" named '`laravel-rust` 0.7'
+rejects "a README with an older version of the framework" 'README.md:1 says "`laravel-rust` 0.6", and Cargo.lock has the version 0.7.1' named '`laravel-rust` 0.6'
+rejects "a README whose words the daily run doesn't update" 'README.md:1 says "Laravel for Rust 0.7"' named 'Laravel for Rust 0.7'
 eval "$(sed -n '/^examples() {/,/^}/p' "$root/scripts/watch")"
 export FINDINGS=$temp/examples.jsonl
 issues() { : >"$FINDINGS" && clones=$temp/clones examples examples && jq -r '"\(.level) \(.key)"' "$FINDINGS"; }
