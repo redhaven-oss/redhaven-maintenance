@@ -21,7 +21,7 @@ These merge by themselves when every check passes, with the repairs that Claude 
 ## Add a repository
 
 1. Add it to `repos.json`, with its kind: `rust` or `node`.
-2. Run `scripts/setup-repo <name>` with your own `gh` login. It makes the rules for branches and release tags and the environment `release`, and turns on the alerts.
+2. Run `scripts/setup-repo <name>` with your own `gh` login. It makes the branch rules and the environment `release`, and turns on the alerts.
 3. Give the App and Renovate access to it on GitHub.
 4. Run the workflow Daily. It opens the pull request with the shared files, and an issue that lists what else is missing.
 5. After its first release, run `scripts/setup` again. It turns on [trusted publishing](https://crates.io/docs/trusted-publishing) for each crate that lacks it, and offers to delete the token that the first release needed.

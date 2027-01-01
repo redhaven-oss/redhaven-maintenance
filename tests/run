@@ -401,7 +401,7 @@ own() { (cd "$own" && git checkout -q -B change "$1" && eval "$2" && git add -A 
 start=$(git -C "$own" rev-parse HEAD)
 rejects "a test of this repository that goes" 'no longer has the tests `a new ignore`' own "$start" "sed -i '/^rejects \"a new ignore\"/d' tests/run"
 rejects "a branch rule with one more bypass" 'changes a branch rule' own "$start" "sed -i 's/bypass_actors: \[\]/bypass_actors: [1]/' scripts/setup-repo"
-rejects "a rule for release tags that goes" 'changes a branch rule: `name: "Release tags"' own "$start" "sed -i '/^jq -n .{\$/,/ruleset\$/d' scripts/setup-repo"
+rejects "a branch rule that goes" 'changes a branch rule: `name: "Owner"' own "$start" "sed -i '/^jq -n --argjson app/,/ruleset\$/d' scripts/setup-repo"
 accepts "a new branch rule" own "$start" "printf 'jq -n \x27{\n  name: \"Tags\"}\x27 | ruleset\n' >>scripts/setup-repo"
 
 # --- shared/scripts/lock-age -----------------------------------------------------------------------
@@ -825,15 +825,15 @@ accepts "rules whose bypasses GitHub hides" checked 'del(.bypass_actors)'
 rejects "a new bypass" 'The rule Checks has `bypass_actors`' checked '.bypass_actors += [{actor_id: 5, actor_type: "RepositoryRole", bypass_mode: "always"}]'
 rejects "a rule that is off" 'The rule Checks has `enforcement` at `"disabled"`' checked '.enforcement = "disabled"'
 rejects "a required check that is gone" '`rules.required_status_checks.required_status_checks`' checked '(.rules[].parameters.required_status_checks | arrays) |= .[:1]'
-rejects "tags that can go" 'The rule Release tags has `rules.deletion` at `null`' checked 'del(.rules[] | select(.type == "deletion"))'
-rejects "tags that a rule leaves out" 'The rule Release tags has `conditions.ref_name.exclude`' checked '.conditions.ref_name.exclude = ["refs/tags/v1*"]'
+rejects "a branch that can go" 'The rule Checks has `rules.deletion` at `null`' checked 'del(.rules[] | select(.type == "deletion"))'
+rejects "a branch that a rule leaves out" 'The rule Checks has `conditions.ref_name.exclude`' checked '.conditions.ref_name.exclude = ["refs/heads/main"]'
 eval "$(sed -n '/^rules() {/,/^}/p' "$root/scripts/watch")"
 issues() { : >"$FINDINGS" && ruled EDIT="$1" bash -c "$(declare -f rules fail finding); root=$root FINDINGS=$FINDINGS rules sourcery" && jq -r '"\(.level) \(.key)"' "$FINDINGS"; }
 is "a repository with other rules gets an issue" "$(issues '.enforcement = "disabled"')" "issue rules:sourcery"
 is "one with the right rules gets none" "$(issues .)" ""
 rejects "rules that GitHub doesn't show" "can't be read" issues error
-rm "$temp/rules/3"
-rejects "a repository without the rule for tags" "The rule Release tags is missing" checked .
+rm "$temp/rules/2"
+rejects "a repository without a rule" "The rule Owner is missing" checked .
 
 # --- scripts/setup --------------------------------------------------------------------------------
 accepts "the setup makes everything once, in order, and shows no key" \

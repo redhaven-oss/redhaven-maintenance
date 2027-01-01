@@ -1,10 +1,9 @@
 #!/usr/bin/env bash
 # Changes the settings of a repository on GitHub, with the maintainer's own login:
 #   scripts/setup-repo sourcery
-# It makes the two branch rules, the rule for the release tags of a Rust repository, and the label
-# `loosening-approved`, turns on the security alerts, the secret scanning and auto-merge, and makes the
-# environment `release`, which only main can use. It is safe to run again. No workflow runs it, and it
-# reads no key.
+# It makes the two branch rules and the label `loosening-approved`, turns on the security alerts, the
+# secret scanning and auto-merge, and makes the environment `release`, which only main can use. It is
+# safe to run again. No workflow runs it, and it reads no key.
 #   scripts/setup-repo --check sourcery
 # changes nothing. It fails when a rule on GitHub isn't the one below, and names each difference.
 # `scripts/watch` runs it. GitHub shows who can bypass a rule only to a login that can change the rule,
@@ -56,7 +55,7 @@ ruleset() {
   else
     gh api -X POST "$repo/rulesets" --input - <<<"$body" >/dev/null
   fi
-  echo "The rule $(jq -r .name <<<"$body") is set."
+  echo "The branch rule $(jq -r .name <<<"$body") is set."
 }
 
 case $kind in
@@ -92,16 +91,9 @@ jq -n --argjson app "$(jq .app "$config")" '{
     dismiss_stale_reviews_on_push: true, require_last_push_approval: false,
     required_review_thread_resolution: false}}]}' | ruleset
 
-# Nobody can move or delete the tag of a release. A release makes a new one, which no rule stops.
-[ "$kind" = rust ] &&
-jq -n '{
-  name: "Release tags", target: "tag", enforcement: "active", bypass_actors: [],
-  conditions: {ref_name: {include: ["refs/tags/*"], exclude: []}},
-  rules: [{type: "deletion"}, {type: "update"}]}' | ruleset
-
 if [ -n "$check" ]; then
   [ "$differences" -eq 0 ] && echo "The rules of $name are right." && exit
-  echo "The maintainer puts them back with \`scripts/setup-repo $name\`, or changes that script if the new value is right."
+  echo "The maintainer puts them back at https://github.com/$owner/$name/settings/rules, or with \`scripts/setup-repo $name\`, or changes that script if the new value is right."
   exit 1
 fi
 

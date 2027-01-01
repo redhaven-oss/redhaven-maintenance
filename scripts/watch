@@ -205,7 +205,7 @@ permission() {
     finding issue "permission:$1" "$1 doesn't tell its agents what they may merge and release" "$lacks"
 }
 
-# What the rules of branches and tags hold. `scripts/join-check` looks only at whether the branch rules exist.
+# What the branch rules hold. `scripts/join-check` looks only at whether they exist.
 rules() {
   local differences
   if ! differences=$("$root/scripts/setup-repo" --check "$1"); then
