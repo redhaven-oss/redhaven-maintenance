@@ -78,6 +78,38 @@ mkdir "$into/readme" && touch "$into/readme/Cargo.toml" && "$root/scripts/sync" 
 accepts "the example check in a repository with the crate readme/" grep -q ' readme/tests/examples.rs$' "$into/.github/shared.sha256"
 if grep -rn '{{' "$into" --include='*' | grep -v '\${{'; then fail "A placeholder is left."; fi
 
+# --- shared/scripts/tag-release ---------------------------------------------------------------------
+# The tags and the releases of GitHub are the lines of two files. `gh` and `git` read and write them.
+into=$temp/tag-release
+mkdir -p "$into/bin"
+cat >"$into/bin/git" <<'SH'
+#!/usr/bin/env bash
+pattern=${*: -1}
+while read -r tag; do [[ "refs/tags/$tag" != $pattern ]] || printf 'sha\trefs/tags/%s\n' "$tag"; done <"$GITHUB/tags"
+SH
+cat >"$into/bin/gh" <<'SH'
+#!/usr/bin/env bash
+case "$1 $2" in
+  api*) sed 's|ref=refs/tags/||' <<<"$4" >>"$GITHUB/tags" ;;
+  "release view") grep -q "^$3 " "$GITHUB/releases" ;;
+  "release create") shift 2 && echo "$*" | sed 's/--repo.*--generate-notes/-/' >>"$GITHUB/releases" ;;
+esac
+SH
+chmod +x "$into"/bin/*
+released() {
+  tr ' ' '\n' <<<"$2" >"$into/tags" && printf '%s' "${3:+$3$'\n'}" >"$into/releases"
+  PATH=$into/bin:$PATH GITHUB=$into GITHUB_REPOSITORY=o/r GITHUB_SHA=sha "$root/shared/scripts/tag-release" "$1" >/dev/null
+  echo "$(paste -sd ' ' "$into/tags") | $(cat "$into/releases")"
+}
+is "a new version gets a tag, and a release with the notes since the version before" \
+  "$(released v0.10.0 'v0.2.0 v0.9.0 contract-v0.9.5')" \
+  "v0.2.0 v0.9.0 contract-v0.9.5 v0.10.0 | v0.10.0 - --notes-start-tag v0.9.0"
+is "a tag without a release gets one" "$(released v0.9.0 'v0.9.0 v0.10.0 v0.2.0')" "v0.9.0 v0.10.0 v0.2.0 | v0.9.0 - --notes-start-tag v0.2.0"
+is "a version with both stays as it is" "$(released v0.2.0 v0.2.0 'v0.2.0 -')" "v0.2.0 | v0.2.0 -"
+is "the first version has no version before" "$(released v0.1.0 contract-v0.0.1)" "contract-v0.0.1 v0.1.0 | v0.1.0 -"
+is "a package with a prefix never becomes the latest" "$(released contract-v1.1.0 'v0.9.0 contract-v1.0.0')" \
+  "v0.9.0 contract-v1.0.0 contract-v1.1.0 | contract-v1.1.0 - --notes-start-tag contract-v1.0.0 --latest=false"
+
 # --- shared/readme/tests/examples.rs, and its issue ------------------------------------------------
 into=$temp/clones/examples
 mkdir -p "$into/readme/tests" "$into/src" && cp "$root/shared/readme/tests/examples.rs" "$into/readme/tests/"
