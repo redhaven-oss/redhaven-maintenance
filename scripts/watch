@@ -205,6 +205,15 @@ permission() {
     finding issue "permission:$1" "$1 doesn't tell its agents what they may merge and release" "$lacks"
 }
 
+# What the rules of branches and tags hold. `scripts/join-check` looks only at whether the branch rules exist.
+rules() {
+  local differences
+  if ! differences=$("$root/scripts/setup-repo" --check "$1"); then
+    [ -n "$differences" ] || fail "The rules of $1 can't be read."
+    finding issue "rules:$1" "The rules of $1 on GitHub aren't the ones of scripts/setup-repo" "$differences"
+  fi
+}
+
 # The crate that compiles the Rust examples of the READMEs. `cargo test` runs the default members alone.
 examples() {
   cargo metadata --no-deps --format-version 1 --manifest-path "$clones/$1/Cargo.toml" |
@@ -234,10 +243,12 @@ loosenings() {
 
 malicious
 loosenings "$home"
+rules "$home"
 for name in $(jq -r '.repos[].name' "$config"); do
   keys "$name"
   schedules "$name"
   permission "$name"
+  rules "$name"
   if [ "$(kind_of "$name")" = rust ]; then
     examples "$name"
     loosenings "$name"

@@ -180,10 +180,11 @@ These still need the maintainer: a release that isn't for a new framework, a cha
 
 **Files with an owner.** `age` runs from the pull request itself, so it can't judge a change of the checks or the workflows. `scripts/merge` in the daily run does, from here. It merges the bot's copies of `shared/` when they are what `shared/` holds, and Renovate's updates that change only versions. An Action's new commit has to be the one of its tag. For this, the bot can bypass the second rule below, in a pull request. It can't bypass the first.
 
-**Branch rules,** two in each repository:
+**Branch rules,** two in each repository, and in the Rust ones a third for tags:
 
 1. Each change is a pull request and passes all checks. Nobody can bypass this, the maintainer included.
 2. A code owner approves it. The maintainer can bypass this one in a pull request, because GitHub doesn't let authors approve their own. So can the bot.
+3. Nobody can move or delete a tag, the maintainer included, because each one marks what crates.io has. The release still makes new ones.
 
 `CODEOWNERS` starts with `*`, which gives each file an owner. Then `*.rs` and `*.md` take it from code and documents, the lines with a path give it back to the files that hold rules, and the last lines take it from the five files of versions. What has no owner, `age` decides.
 
@@ -276,6 +277,7 @@ While an urgent issue is open, the `age` check fails everywhere, so nothing merg
 - a repository can't be read, or crates.io doesn't have the version on `main`
 - evidence-kit has had unreleased changes for 30 days
 - the agents of a repository don't load the section "Pull requests and releases", which `scripts/permission-check` looks for. The bot's work there goes on
+- a rule of a repository isn't the one that `scripts/setup-repo` makes, which `scripts/setup-repo --check` compares. The bot's work there goes on. GitHub hides who can bypass a rule from the App, because the App can't change rules. So only the maintainer's login compares the bypasses
 - `cargo test` of a Rust repository doesn't run the crate `readme/`, which compiles the Rust examples of its READMEs
 
 **Rejected.** A second repository that watches this one, which can stop for the same reason. A regular "all is well" message, whose absence nobody notices.
@@ -285,7 +287,7 @@ While an urgent issue is open, the `age` check fails everywhere, so nothing merg
 **Decision.** One entry in `repos.json`, a setup script, and a check that names what is missing. Until the check passes, the bot does nothing else there.
 
 1. Add the entry.
-2. The maintainer runs `scripts/setup-repo` with their own login. It makes the branch rules, the `release` environment, and the security alerts.
+2. The maintainer runs `scripts/setup-repo` with their own login. It makes the rules for branches and tags, the `release` environment, and the security alerts.
 3. The bot opens one pull request with the shared files, the `CODEOWNERS` lines, and the Renovate file.
 4. The maintainer gives the App and Renovate access.
 5. After the first release, the maintainer turns on trusted publishing. The first release needs a temporary crates.io token.
@@ -328,7 +330,7 @@ The current repositories join the same way, secret-loader first.
 | **Sync of shared files** | Open a pull request in a repository | Merge it. Change a file that the repository owns |
 | **Renovate** | Open pull requests. Merge the ones that decision 8 allows, with their repairs | Touch the framework, its `tracing` and OpenTelemetry crates, `redhaven-*` or `=` pins. Merge anything in evidence-kit |
 | **Release workflow** | Publish the version on `main`, and tag it | Choose a version. Run build code beside the token |
-| **`scripts/setup-repo`** | Change settings, with the maintainer's login, when the maintainer runs it | Run in a workflow |
+| **`scripts/setup-repo`** | Change settings, with the maintainer's login, when the maintainer runs it | Run in a workflow, except with `--check`, which changes nothing |
 
 ## Failure modes
 

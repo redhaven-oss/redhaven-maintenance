@@ -227,6 +227,7 @@ own() { (cd "$own" && git checkout -q -B change "$1" && eval "$2" && git add -A 
 start=$(git -C "$own" rev-parse HEAD)
 rejects "a test of this repository that goes" 'no longer has the tests `a new ignore`' own "$start" "sed -i '/^rejects \"a new ignore\"/d' tests/run"
 rejects "a branch rule with one more bypass" 'changes a branch rule' own "$start" "sed -i 's/bypass_actors: \[\]/bypass_actors: [1]/' scripts/setup-repo"
+rejects "a rule for release tags that goes" 'changes a branch rule: `name: "Release tags"' own "$start" "sed -i '/^jq -n .{\$/,/ruleset\$/d' scripts/setup-repo"
 accepts "a new branch rule" own "$start" "printf 'jq -n \x27{\n  name: \"Tags\"}\x27 | ruleset\n' >>scripts/setup-repo"
 
 # --- shared/scripts/lock-age -----------------------------------------------------------------------
@@ -625,6 +626,40 @@ issues() { : >"$FINDINGS" && clones=$temp/clones permission demo && jq -r '"\(.l
 is "a repository without the section gets an issue" "$(issues)" "issue permission:demo"
 permitted @AGENTS.md
 is "one with the section gets none" "$(issues)" ""
+
+# --- scripts/setup-repo --check, and its issue --------------------------------------------------------
+# GitHub, whose rules are the files of `$RULES`. It answers a ruleset after the jq edit `EDIT`.
+mkdir "$temp/rules-bin" "$temp/rules"
+cat >"$temp/rules-bin/gh" <<'SH'
+#!/usr/bin/env bash
+case "$*" in
+  *' -X POST '*/rulesets' '*) cat >"$RULES/$(($(ls "$RULES" | wc -l) + 1))" ;;
+  'api '*/rulesets' --jq '*) shopt -s nullglob && cd "$RULES" && for id in *; do jq --argjson id "$id" '. + {$id}' "$id"; done | jq -s . | jq -r "${*: -1}" ;;
+  'api '*/rulesets/?) jq "${EDIT:-.}" "$RULES/${2##*/}" ;;
+  *deployment-branch-policies' --jq '*) echo main ;;
+  *' --input -'*) cat >/dev/null ;;
+esac
+SH
+chmod +x "$temp/rules-bin/gh"
+ruled() { env PATH="$temp/rules-bin:$PATH" RULES="$temp/rules" "$@"; }
+checked() { ruled EDIT="$1" "$root/scripts/setup-repo" --check sourcery; }
+rejects "a workflow that changes the rules" "not a workflow" ruled GITHUB_ACTIONS=true "$root/scripts/setup-repo" sourcery
+ruled env -u GITHUB_ACTIONS "$root/scripts/setup-repo" sourcery >/dev/null
+accepts "the rules that the setup makes" checked .
+accepts "rules with a default that GitHub adds" checked '(.rules[].parameters | objects) += {allowed_merge_methods: ["merge"]}'
+accepts "rules whose bypasses GitHub hides" checked 'del(.bypass_actors)'
+rejects "a new bypass" 'The rule Checks has `bypass_actors`' checked '.bypass_actors += [{actor_id: 5, actor_type: "RepositoryRole", bypass_mode: "always"}]'
+rejects "a rule that is off" 'The rule Checks has `enforcement` at `"disabled"`' checked '.enforcement = "disabled"'
+rejects "a required check that is gone" '`rules.required_status_checks.required_status_checks`' checked '(.rules[].parameters.required_status_checks | arrays) |= .[:1]'
+rejects "tags that can go" 'The rule Release tags has `rules.deletion` at `null`' checked 'del(.rules[] | select(.type == "deletion"))'
+rejects "tags that a rule leaves out" 'The rule Release tags has `conditions.ref_name.exclude`' checked '.conditions.ref_name.exclude = ["refs/tags/v1*"]'
+eval "$(sed -n '/^rules() {/,/^}/p' "$root/scripts/watch")"
+issues() { : >"$FINDINGS" && ruled EDIT="$1" bash -c "$(declare -f rules fail finding); root=$root FINDINGS=$FINDINGS rules sourcery" && jq -r '"\(.level) \(.key)"' "$FINDINGS"; }
+is "a repository with other rules gets an issue" "$(issues '.enforcement = "disabled"')" "issue rules:sourcery"
+is "one with the right rules gets none" "$(issues .)" ""
+rejects "rules that GitHub doesn't show" "can't be read" issues error
+rm "$temp/rules/3"
+rejects "a repository without the rule for tags" "The rule Release tags is missing" checked .
 
 # --- scripts/setup --------------------------------------------------------------------------------
 accepts "the setup makes everything once, in order, and shows no key" \

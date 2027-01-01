@@ -1,28 +1,62 @@
 #!/usr/bin/env bash
 # Changes the settings of a repository on GitHub, with the maintainer's own login:
 #   scripts/setup-repo sourcery
-# It makes the two branch rules and the label `loosening-approved`, turns on the security alerts, the
-# secret scanning and auto-merge, and makes the environment `release`, which only main can use. It is safe to run again. No workflow runs
-# it, and it reads no key.
+# It makes the two branch rules, the rule for the release tags of a Rust repository, and the label
+# `loosening-approved`, turns on the security alerts, the secret scanning and auto-merge, and makes the
+# environment `release`, which only main can use. It is safe to run again. No workflow runs it, and it
+# reads no key.
+#   scripts/setup-repo --check sourcery
+# changes nothing. It fails when a rule on GitHub isn't the one below, and names each difference.
+# `scripts/watch` runs it. GitHub shows who can bypass a rule only to a login that can change the rule,
+# so the bypasses are compared only with such a login, and the daily run has none.
 set -euo pipefail
 . "$(dirname "$0")/lib"
 
+check=
+if [ "${1:-}" = --check ]; then
+  check=yes
+  shift
+fi
 name=${1:?name the repository}
-[ -z "${GITHUB_ACTIONS:-}" ] || fail "The maintainer runs this script, not a workflow."
+[ -n "$check" ] || [ -z "${GITHUB_ACTIONS:-}" ] || fail "The maintainer runs this script, not a workflow."
 if [ "$name" = "$home" ]; then kind=home; else kind=$(kind_of "$name"); fi
 repo=repos/$owner/$name
+differences=0
+shopt -s lastpipe # So that `ruleset` at the end of a pipe can set `differences`.
 
-# Makes the ruleset on standard input, or replaces the one with its name.
+# Each setting of the ruleset `$1` that the one on GitHub, `$2`, has with another value. What GitHub has
+# beside them, such as the defaults of a new setting, doesn't count.
+compare() {
+  jq -r --argjson live "$2" '
+    def flat: .rules |= (map({(.type): (.parameters // true)}) | add) | walk(if type == "array" then sort else . end);
+    ($live | flat) as $live | flat | . as $wanted
+    | paths(type != "object") | select(all(.[]; type == "string"))
+    | select(.[0] != "bypass_actors" or ($live | has("bypass_actors"))) as $path
+    | ($wanted | getpath($path)) as $value | ($live | getpath($path)) as $found | select($value != $found)
+    | "- The rule \($wanted.name) has `\($path | join("."))` at `\($found | tojson)` in place of `\($value | tojson)`."' <<<"$1"
+}
+
+# Makes the ruleset on standard input, or replaces the one with its name. With `--check`, compares them.
 ruleset() {
-  local body id
+  local body id found
   body=$(cat)
   id=$(gh api "$repo/rulesets" --jq ".[] | select(.name == $(jq .name <<<"$body")) | .id")
+  if [ -n "$check" ]; then
+    if [ -n "$id" ]; then
+      found=$(compare "$body" "$(gh api "$repo/rulesets/$id")")
+    else
+      found="- The rule $(jq -r .name <<<"$body") is missing."
+    fi
+    [ -z "$found" ] || differences=1
+    printf '%s' "${found:+$found$'\n'}"
+    return
+  fi
   if [ -n "$id" ]; then
     gh api -X PUT "$repo/rulesets/$id" --input - <<<"$body" >/dev/null
   else
     gh api -X POST "$repo/rulesets" --input - <<<"$body" >/dev/null
   fi
-  echo "The branch rule $(jq -r .name <<<"$body") is set."
+  echo "The rule $(jq -r .name <<<"$body") is set."
 }
 
 case $kind in
@@ -57,6 +91,19 @@ jq -n --argjson app "$(jq .app "$config")" '{
     required_approving_review_count: 0, require_code_owner_review: true,
     dismiss_stale_reviews_on_push: true, require_last_push_approval: false,
     required_review_thread_resolution: false}}]}' | ruleset
+
+# Nobody can move or delete the tag of a release. A release makes a new one, which no rule stops.
+[ "$kind" = rust ] &&
+jq -n '{
+  name: "Release tags", target: "tag", enforcement: "active", bypass_actors: [],
+  conditions: {ref_name: {include: ["refs/tags/*"], exclude: []}},
+  rules: [{type: "deletion"}, {type: "update"}]}' | ruleset
+
+if [ -n "$check" ]; then
+  [ "$differences" -eq 0 ] && echo "The rules of $name are right." && exit
+  echo "The maintainer puts them back with \`scripts/setup-repo $name\`, or changes that script if the new value is right."
+  exit 1
+fi
 
 while IFS=$'\t' read -r id old; do
   [ -n "$id" ] || continue
