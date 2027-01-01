@@ -182,11 +182,10 @@ These still need the maintainer: a release that isn't for a new framework, a cha
 
 **Files with an owner.** `age` runs from the pull request itself, so it can't judge a change of the checks or the workflows. `scripts/merge` in the daily run does, from here. It merges the bot's copies of `shared/` when they are what `shared/` holds, and Renovate's updates that change only versions. An Action's new commit has to be the one of its tag. For this, the bot can bypass the second rule below, in a pull request. It can't bypass the first.
 
-**Branch rules,** two in each repository, and in the Rust ones a third for tags:
+**Branch rules,** two in each repository:
 
 1. Each change is a pull request and passes all checks. Nobody can bypass this, the maintainer included.
 2. A code owner approves it. The maintainer can bypass this one in a pull request, because GitHub doesn't let authors approve their own. So can the bot.
-3. Nobody can move or delete a tag, the maintainer included, because each one marks what crates.io has. The release still makes new ones.
 
 `CODEOWNERS` starts with `*`, which gives each file an owner. Then `*.rs` and `*.md` take it from code and documents, the lines with a path give it back to the files that hold rules, and the last lines take it from the five files of versions. What has no owner, `age` decides.
 
@@ -290,7 +289,7 @@ While an urgent issue is open, the `age` check fails everywhere, so nothing merg
 **Decision.** One entry in `repos.json`, a setup script, and a check that names what is missing. Until the check passes, the bot does nothing else there.
 
 1. Add the entry.
-2. The maintainer runs `scripts/setup-repo` with their own login. It makes the rules for branches and tags, the `release` environment, and the security alerts.
+2. The maintainer runs `scripts/setup-repo` with their own login. It makes the branch rules, the `release` environment, and the security alerts.
 3. The bot opens one pull request with the shared files, the `CODEOWNERS` lines, and the Renovate file.
 4. The maintainer gives the App and Renovate access.
 5. After the first release, the maintainer turns on trusted publishing. The first release needs a temporary crates.io token.
