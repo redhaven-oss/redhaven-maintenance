@@ -18,9 +18,9 @@
       "automerge": true
     },
     {
-      "description": "Our crates and the framework. The daily run moves them together, in the order of the graph.",
+      "description": "Our crates, the framework, and the crates of its log layers. The daily run moves them together, in the order of the graph.",
       "matchManagers": ["cargo"],
-      "matchPackageNames": ["laravel-rust{/,}**", "redhaven-*"],
+      "matchPackageNames": ["laravel-rust{/,}**", "redhaven-*", "tracing*", "opentelemetry*"],
       "enabled": false
     },
     {

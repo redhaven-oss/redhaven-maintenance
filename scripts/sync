@@ -16,6 +16,9 @@ before=$(awk '{ print $2 }' "$sums" 2>/dev/null || true)
 
 owned=$(owned_by "$name")
 files=$(cd "$root/shared" && find . -type f | sed 's|^\./||' | sort | grep -vxF "$owned")
+# Cargo publishes a folder without a `Cargo.toml` with the crate around it. So the files of the crate
+# `readme/` stay out of a repository that doesn't have that crate.
+[ -f "$into/readme/Cargo.toml" ] || files=$(grep -v '^readme/' <<<"$files")
 while read -r file; do
   mkdir -p "$into/$(dirname "$file")"
   cp -p "$root/shared/$file" "$into/$file"

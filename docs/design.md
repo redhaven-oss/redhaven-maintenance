@@ -1,6 +1,6 @@
 # Design of redhaven-maintenance
 
-Status: for review. Nothing here is built. Facts about the repositories were checked on 23 December 2026.
+Status: built. The central run has worked each day since 27 December 2026. Facts about the repositories were checked on 23 December 2026, before that.
 
 This repository keeps the Red Haven repositories up to date. Scripts find the work and decide what is acceptable. A model is called only to fix code that a script can't. The maintainer is contacted only when something needs a person.
 
@@ -57,7 +57,7 @@ There is no database. State lives in GitHub: pull requests, issues, and one pinn
 
 ### 2. Routine updates: Renovate, hosted by Mend
 
-**Decision.** Renovate's free hosted app updates third-party crates (Spatie's included), npm packages of the showcases, GitHub Actions, database images, Rust, and lock files. Our own script updates the framework and every `redhaven-*` crate, and Renovate ignores those. Neither touches a version that starts with `=`.
+**Decision.** Renovate's free hosted app updates third-party crates (Spatie's included), npm packages of the showcases, GitHub Actions, database images, Rust, and lock files. Our own script updates the framework, every `redhaven-*` crate, and the `tracing` and OpenTelemetry crates that the framework uses, in the manifests and the READMEs. Renovate ignores those. Neither touches a version that starts with `=`.
 
 **Why.** A test run found every nested crate. Our own crates need an order across repositories that Renovate doesn't know.
 
@@ -101,15 +101,20 @@ Without `ignorePresets`, Renovate skips `examples/`. `"ignorePaths": []` doesn't
 
 ### 5. Shared files
 
-**Decision.** Master copies live in `shared/`. Each repository gets complete files, with its own name filled in, and `.github/shared.sha256`, a checksum of each one. `scripts/check` compares them, with no network and no token. The central run also compares each repository with the master, and opens a pull request that only the maintainer merges.
+**Decision.** Master copies live in `shared/`. Each repository gets complete files, with its own name filled in, and `.github/shared.sha256`, a checksum of each one. `scripts/check` compares them, with no network and no token. The central run also compares each repository with the master, and opens a pull request, which merges by decision 8.
 
 **The rule for drift.** If copies differ only by the repository's name, the file is shared. Otherwise the repository owns its copy, with a one-line reason in `repos.json`. A script, workflow or tool configuration on neither list is reported.
 
 | File | Shared by |
 | --- | --- |
-| `.claude/settings.json`, `scripts/rules-changed`, `.claude/hooks/check-before-stop` | all five |
+| `.claude/settings.json`, `scripts/rules-changed`, `scripts/loosened`, `scripts/tag-release`, `.claude/hooks/check-before-stop` | all five |
+| `scripts/readme-names` | all five. It fails when a README never names a public function, attribute, or derive of its crate. Each `scripts/check` runs it after `cargo doc`, whose list it reads. It leaves out types, traits, methods, and macros, because a README often has no reason to name one |
+| `scripts/workflow-limits` | all five. It fails when a job has no time limit, or a workflow names no permissions. Each `scripts/check` runs it, and the one here too |
 | `scripts/semver`, `scripts/mutants-in-diff`, `mutants.yml`, `.cargo/mutants.toml`, `.config/nextest.toml` | each repository whose copy already matches, two to four of them |
 | `scripts/publish`, `release.yml` | sourcery, conveyance, secret-loader |
+| `readme/tests/examples.rs` | each repository with the crate `readme/`. Elsewhere Cargo would publish the file with the crate around it, so `scripts/sync` leaves it out. It also checks that each README names the framework's version in `Cargo.lock`, in the words that `scripts/upgrade` updates |
+| `tests/architecture/shape.rs` | all five. The rules of the modules, the surfaces, the comments and the docs of a library, as functions. The `tests/architecture.rs` of each package names its libraries, and has a test for each rule. Clippy fails when it leaves one out, because the function is then unused |
+| `tests/architecture/model.rs` | the four with a model of `src/`. The rules that keep a Stateright model beside its code, in the same way |
 | `scripts/check`, `clippy.toml`, `tests.yml`, `oracle.yml` | nobody: each repository owns its own |
 
 **Rejected.** Reusable workflows, because `scripts/check` and the agent's hook need the files on disk. Shared files with settings, because they are harder to read than copies.
@@ -196,9 +201,13 @@ These still need the maintainer: a release that isn't for a new framework, a cha
 
 The model may edit other tests, because Tenantry's move to framework 0.4 needed that. These rules would have accepted that move: no test disappeared, and nothing was silenced. The text of a framework's pull request lists such edits first.
 
+**A guardrail doesn't get weaker unseen.** `scripts/loosened` runs in `age` on each pull request of a person or an agent, and in `passed` here, because most guardrails of the Rust repositories start in `shared/`. It fails when a lint is allowed or lowered, a test is gone, ignored or has fewer assertions, a ban or an owner is gone, a check no longer runs, or a timeout grows. The maintainer sets the label `loosening-approved` to let one through, and the status issue lists each pull request that has it. The version of the main branch judges, so a pull request can't change its own judge.
+
+It is less strict than the patch check in one way: new code may have a `cfg`, and a new test an `ignore`, because neither makes an existing check weaker. It can't see a weaker rule in the code of `tests/architecture.rs`, of a model or of a script, or a longer wait in a test. For those, `scripts/rules-changed` still warns about each file that holds rules. GitHub can't tell the maintainer from an agent that acts as them, so an agent could set the label. The list in the status issue shows that.
+
 **The cost of unattended repairs.** Code that Claude wrote can be on crates.io before anyone reads it. A version there can be yanked, but never replaced. What no test covers, users can find first.
 
-**The bot and `AGENTS.md`.** Those files let agents that work at the maintainer's request merge and release their own pull requests. That permission doesn't cover the bot, and doesn't let an agent approve the bot's pull requests. GitHub can't enforce the second part, because agents act as the maintainer. Each `AGENTS.md` will say it.
+**The bot and `AGENTS.md`.** Those files let agents that work at the maintainer's request merge and release their own pull requests. That permission doesn't cover the bot, and doesn't let an agent approve the bot's pull requests. GitHub can't enforce the second part, because agents act as the maintainer. Each `AGENTS.md` says it.
 
 **Rejected.** No unattended merges, so routine updates pile up. Everything that passes, which would include any change of a workflow that runs with keys.
 
@@ -222,7 +231,7 @@ The model may edit other tests, because Tenantry's move to framework 0.4 needed 
 | --- | --- |
 | **Model job** | Its Claude sign-in. No GitHub write token. Tools: read, edit, search, and one check command |
 | **Build code in the model job** | None. It runs as another system user with an empty environment |
-| **Bot's GitHub App** | Contents, pull requests, workflows and issues: write. Tokens last an hour and name one repository. No administration, and no bypass of a rule |
+| **Bot's GitHub App** | Contents, pull requests, workflows and issues: write. Tokens last an hour and name one repository. No administration. It can bypass the rule that asks for the owner's approval, in a pull request, and no other rule |
 | **The same App, to look** | A token that only reads, for all repositories: also workflow runs, secret scanning alerts and Dependabot alerts |
 | **Release: check job** | None |
 | **Release: publish job** | A crates.io token of 30 minutes, from trusted publishing, in the environment `release` |
@@ -243,7 +252,7 @@ The model may edit other tests, because Tenantry's move to framework 0.4 needed 
 | --- | --- |
 | **Urgent:** an issue here, assigned to the maintainer, which GitHub's app pushes to a phone | A key may be stolen. Malicious code is in use |
 | **Normal:** an issue or pull request | A pull request that passed waits for the maintainer for 7 days. The model gave up. A release failed. Spatie is stuck for 7 days. An `=` pin blocks an upgrade. A crate we ship has a high or critical vulnerability with no compatible fix. The Claude token ends within 30 days. Anything from the watch list in decision 12 |
-| **Recorded:** the status issue | Canary failures, vulnerabilities with a lower rating or none and no compatible fix, unmaintained crates, failed third-party updates, an allowance that ran out |
+| **Recorded:** the status issue | Canary failures, vulnerabilities with a lower rating or none and no compatible fix, unmaintained crates, failed third-party updates, an allowance that ran out, pull requests with the label `loosening-approved` |
 
 Each problem has one issue, which closes itself when the problem is gone. An urgent one never closes itself. It gets a comment each day until the maintainer closes it.
 
@@ -270,6 +279,12 @@ While an urgent issue is open, the `age` check fails everywhere, so nothing merg
 - Renovate opened no pull request anywhere for 30 days
 - a repository can't be read, or crates.io doesn't have the version on `main`
 - evidence-kit has had unreleased changes for 30 days
+- the agents of a repository don't load the section "Pull requests and releases", which `scripts/permission-check` looks for. The bot's work there goes on
+- a rule of a repository isn't the one that `scripts/setup-repo` makes, which `scripts/setup-repo --check` compares. The bot's work there goes on. GitHub hides who can bypass a rule from the App, because the App can't change rules. So only the maintainer's login compares the bypasses
+- `cargo test` of a Rust repository doesn't run the crate `readme/`, which compiles the Rust examples of its READMEs
+- `scripts/check` of a Rust repository doesn't run `scripts/readme-names` or `scripts/workflow-limits`
+
+The status issue lists each item of Rust code, of ten lines or more, that three or more repositories hold word for word. `scripts/copied` finds them. It says where a file of `shared/` would take the place of copies, and nobody has to act on it.
 
 **Rejected.** A second repository that watches this one, which can stop for the same reason. A regular "all is well" message, whose absence nobody notices.
 
@@ -319,9 +334,9 @@ The current repositories join the same way, secret-loader first.
 | **Model** | Edit a copy of one repository, and run the check command | Reach GitHub, the web, or a key other than its own sign-in |
 | **Patch check** | Reject a patch, or pass it to a pull request | Change a patch so that it passes |
 | **Sync of shared files** | Open a pull request in a repository | Merge it. Change a file that the repository owns |
-| **Renovate** | Open pull requests. Merge the ones that decision 8 allows, with their repairs | Touch the framework, `redhaven-*` or `=` pins. Merge anything in evidence-kit |
+| **Renovate** | Open pull requests. Merge the ones that decision 8 allows, with their repairs | Touch the framework, its `tracing` and OpenTelemetry crates, `redhaven-*` or `=` pins. Merge anything in evidence-kit |
 | **Release workflow** | Publish the version on `main`, and tag it | Choose a version. Run build code beside the token |
-| **`scripts/setup-repo`** | Change settings, with the maintainer's login, when the maintainer runs it | Run in a workflow |
+| **`scripts/setup-repo`** | Change settings, with the maintainer's login, when the maintainer runs it | Run in a workflow, except with `--check`, which changes nothing |
 
 ## Failure modes
 

@@ -73,7 +73,336 @@ echo '# mine' >>"$into/scripts/semver"
 rejects "an edited shared file" "Change it in" "$into/scripts/shared-files"
 "$root/scripts/sync" secret-loader "$into"
 accepts "the edited file after a sync" "$into/scripts/shared-files"
+[ ! -e "$into/readme" ] || fail "A repository without the crate readme/ gets its files, and publishes them."
+mkdir "$into/readme" && touch "$into/readme/Cargo.toml" && "$root/scripts/sync" secret-loader "$into"
+accepts "the example check in a repository with the crate readme/" grep -q ' readme/tests/examples.rs$' "$into/.github/shared.sha256"
 if grep -rn '{{' "$into" --include='*' | grep -v '\${{'; then fail "A placeholder is left."; fi
+
+# --- shared/scripts/tag-release ---------------------------------------------------------------------
+# The tags and the releases of GitHub are the lines of two files. `gh` and `git` read and write them.
+into=$temp/tag-release
+mkdir -p "$into/bin"
+cat >"$into/bin/git" <<'SH'
+#!/usr/bin/env bash
+pattern=${*: -1}
+while read -r tag; do [[ "refs/tags/$tag" != $pattern ]] || printf 'sha\trefs/tags/%s\n' "$tag"; done <"$GITHUB/tags"
+SH
+cat >"$into/bin/gh" <<'SH'
+#!/usr/bin/env bash
+case "$1 $2" in
+  api*) sed 's|ref=refs/tags/||' <<<"$4" >>"$GITHUB/tags" ;;
+  "release view") grep -q "^$3 " "$GITHUB/releases" ;;
+  "release create") shift 2 && echo "$*" | sed 's/--repo.*--generate-notes/-/' >>"$GITHUB/releases" ;;
+esac
+SH
+chmod +x "$into"/bin/*
+released() {
+  tr ' ' '\n' <<<"$2" >"$into/tags" && printf '%s' "${3:+$3$'\n'}" >"$into/releases"
+  PATH=$into/bin:$PATH GITHUB=$into GITHUB_REPOSITORY=o/r GITHUB_SHA=sha "$root/shared/scripts/tag-release" "$1" >/dev/null
+  echo "$(paste -sd ' ' "$into/tags") | $(cat "$into/releases")"
+}
+is "a new version gets a tag, and a release with the notes since the version before" \
+  "$(released v0.10.0 'v0.2.0 v0.9.0 contract-v0.9.5')" \
+  "v0.2.0 v0.9.0 contract-v0.9.5 v0.10.0 | v0.10.0 - --notes-start-tag v0.9.0"
+is "a tag without a release gets one" "$(released v0.9.0 'v0.9.0 v0.10.0 v0.2.0')" "v0.9.0 v0.10.0 v0.2.0 | v0.9.0 - --notes-start-tag v0.2.0"
+is "a version with both stays as it is" "$(released v0.2.0 v0.2.0 'v0.2.0 -')" "v0.2.0 | v0.2.0 -"
+is "the first version has no version before" "$(released v0.1.0 contract-v0.0.1)" "contract-v0.0.1 v0.1.0 | v0.1.0 -"
+is "a package with a prefix never becomes the latest" "$(released contract-v1.1.0 'v0.9.0 contract-v1.0.0')" \
+  "v0.9.0 contract-v1.0.0 contract-v1.1.0 | contract-v1.1.0 - --notes-start-tag contract-v1.0.0 --latest=false"
+
+# --- shared/readme/tests/examples.rs, and its issue ------------------------------------------------
+into=$temp/clones/examples
+mkdir -p "$into/readme/tests" "$into/src" && cp "$root/shared/readme/tests/examples.rs" "$into/readme/tests/"
+touch "$into/src/lib.rs"
+printf '[workspace]\nmembers = ["readme"]\n[package]\nname = "examples"\nedition = "2024"\n' >"$into/Cargo.toml"
+printf '[package]\nname = "examples-readme"\nedition = "2024"\n[dev-dependencies]\nproc-macro2 = { version = "1", features = ["span-locations"] }\n' >"$into/readme/Cargo.toml"
+printf '#[test]\nfn adds() {\n    let sum = 1 + 1;\n    assert_eq!(sum, 2);\n}\n' >"$into/readme/tests/readme.rs"
+compiled() { printf '```rust\n%s\n```\n' "$1" >"$into/README.md" && cargo test --quiet --manifest-path "$into/readme/Cargo.toml"; }
+accepts "an example that is code of readme/" compiled 'let sum = 1 + 1;'
+rejects "an example that differs from the code" 'README.md:2 has a Rust example that no file of readme/ has. The nearest code differs from it at `3`' compiled 'let sum = 1 + 3;'
+mkdir -p "$into/framework/src" && touch "$into/framework/src/lib.rs"
+printf '[package]\nname = "laravel-rust"\nversion = "0.7.1"\nedition = "2024"\n' >"$into/framework/Cargo.toml"
+printf 'laravel-rust = { path = "../framework" }\n' >>"$into/readme/Cargo.toml"
+named() { printf 'It needs %s.\n' "$1" >"$into/README.md" && cargo test --quiet --manifest-path "$into/readme/Cargo.toml"; }
+accepts "a README with the framework's version in Cargo.lock" named '`laravel-rust` 0.7'
+rejects "a README with an older version of the framework" 'README.md:1 says "`laravel-rust` 0.6", and Cargo.lock has the version 0.7.1' named '`laravel-rust` 0.6'
+rejects "a README whose words the daily run doesn't update" 'README.md:1 says "Laravel for Rust 0.7"' named 'Laravel for Rust 0.7'
+eval "$(sed -n '/^examples() {/,/^}/p' "$root/scripts/watch")"
+export FINDINGS=$temp/examples.jsonl
+issues() { : >"$FINDINGS" && clones=$temp/clones examples examples && jq -r '"\(.level) \(.key)"' "$FINDINGS"; }
+is "a crate readme/ that cargo test leaves out gets an issue" "$(issues)" "issue examples:examples"
+sed -i 's/^members.*/&\ndefault-members = [".", "readme"]/' "$into/Cargo.toml"
+is "one that cargo test runs gets none" "$(issues)" ""
+
+# --- shared/tests/architecture -----------------------------------------------------------------------
+# The rules read the files of a library, so these files only have to parse.
+into=$temp/architecture
+mkdir -p "$into/.github" "$into/tests" "$into/good" && cp -R "$root/shared/tests/architecture" "$into/tests/"
+printf '[package]\nname = "rules"\nedition = "2024"\n[dev-dependencies]\nproc-macro2 = { version = "1", features = ["span-locations"] }\nsyn = { version = "3", features = ["full", "visit"] }\n' >"$into/Cargo.toml"
+cat >"$into/tests/architecture.rs" <<'RS'
+#[path = "architecture/model.rs"]
+mod model;
+#[path = "architecture/shape.rs"]
+mod shape;
+
+fn library() -> shape::Library {
+    shape::Library {
+        folder: "library".to_owned(),
+        layers: &["low", "high"],
+        surfaces: vec![("std::fs", &["high"], "Only `high` reads."), ("std::fs::File", &["low"], "Only `low` opens.")],
+    }
+}
+
+#[test]
+fn the_library_keeps_each_rule() {
+    let libraries = [library()];
+    let model = model::Model::read("model.rs", &library());
+    for rule in [shape::layers, shape::surfaces, shape::hidden, shape::comments, shape::private_docs, shape::unmutated] {
+        let broken = rule(&libraries);
+        assert!(broken.is_empty(), "{broken}");
+    }
+    for broken in [model.names(), model.awaits(), model.calls()] {
+        assert!(broken.is_empty(), "{broken}");
+    }
+}
+RS
+cat >"$into/good/lib.rs" <<'RS'
+/// A public macro has docs.
+#[macro_export]
+macro_rules! table { () => { $crate::__private::table() }; }
+pub use self::high::High;
+RS
+cat >"$into/good/low.rs" <<'RS'
+/// A public function has docs.
+pub fn open() -> &'static str { std::fs::File::open("x"); "http://x" }
+pub async fn wait() {}
+RS
+cat >"$into/good/high.rs" <<'RS'
+use crate::low::{self, open};
+pub struct High;
+impl High {
+    pub fn new() -> Self { Self::made(1) }
+    fn made(size: u8) -> Self { if size == 1 { High } else { High } }
+}
+pub async fn run() {
+    std::fs::read("x");
+    let held = step(open());
+    low::wait().await;
+    transaction(async || held.await).await;
+}
+async fn step(text: &str) {}
+RS
+cat >"$into/model.rs" <<'RS'
+/// The steps of `high::run` and of `high::step`.
+const AWAITS: &[(&str, &[&str])] = &[("high::run", &["wait", "transaction(step)", "step"]), ("high::step", &[])];
+const OUTSIDE_THE_MODEL: &[(&str, &str)] = &[("low::wait", "It changes nothing.")];
+RS
+cp "$into/model.rs" "$into/good.rs"
+# Runs the rules on the good library and its model, after a command that changes them.
+shaped() {
+  (cd "$into" && rm -rf library && cp -R good library && cp good.rs model.rs && eval "$1" && cargo test --quiet)
+}
+accepts "a library that keeps each shared rule" shaped true
+rejects "a module that uses one above it" 'library/low.rs:4 uses `high`, which is above it' shaped "echo 'use crate::high::High;' >>library/low.rs"
+rejects "the same through a name of the crate root" 'library/low.rs:4 uses `high`, which is above it' shaped "echo 'use super::High;' >>library/low.rs"
+rejects "a module without a layer" 'library/other.rs has no layer' shaped "touch library/other.rs"
+rejects "a surface outside of its owners" 'library/low.rs:4 uses `std::fs`. Only `high` reads.' shaped "echo 'use std::{fs, io};' >>library/low.rs"
+rejects "a surface in the tokens of a macro" 'library/low.rs:4 uses `std::fs`. Only `high` reads.' shaped "echo 'fn x() { format!(\"{}\", std::fs::read(\"x\")); }' >>library/low.rs"
+rejects "a surface inside another one" 'uses `std::fs::File`. Only `low` opens.' shaped "echo 'use std::fs::File;' >>library/high.rs"
+rejects "a hidden item" 'library/low.rs:4 uses `laravel::__private::x`' shaped "echo 'use laravel::__private::x;' >>library/low.rs"
+rejects "the internals of a type" 'library/low.rs:4 uses `laravel::RouterInternals`' shaped "echo 'use laravel::RouterInternals;' >>library/low.rs"
+rejects "a comment" $'has `//` comments:\nlibrary/low.rs:4\n' shaped "echo 'fn x() {} // Why.' >>library/low.rs"
+rejects "docs on a private function" $'have doc lines:\nlibrary/low.rs:4\n' shaped "printf '/// Why.\nfn x() {}\n' >>library/low.rs"
+rejects "docs on a macro that isn't exported" $'have doc lines:\nlibrary/lib.rs:1\n' shaped "sed -i '/macro_export/d' library/lib.rs"
+rejects "logic in new" 'library/high.rs:4 `High::new` holds `+`' shaped "sed -i 's/made(1)/made(1 + 1)/' library/high.rs"
+rejects "logic in an impl Default" '`High::default` holds `!`' shaped "echo 'impl Default for High { fn default() -> Self { x(!true) } }' >>library/high.rs"
+rejects "a model of a function that is gone" 'model.rs models high::step, which src/ no longer has' shaped "sed -i 's/fn step/fn other/' library/high.rs"
+rejects "a model that names no function" 'model.rs names no function of src/' shaped "sed -i 1d model.rs"
+rejects "a new await" '`high::run` awaits ["wait", "transaction(step)", "step", "more"] in src/' shaped "sed -i 's/^    transaction.*/&\n    x.more().await;/' library/high.rs"
+rejects "a function of the model without its awaits" "models \`high::step\`, and \`AWAITS\` doesn't have it" shaped "sed -i 's/, (\"high::step\", &\[\])//' model.rs"
+rejects "awaits that no doc of the model names" '`AWAITS` in model.rs has `low::wait`, and no doc' shaped "sed -i 's/= &\[(\"high::run/= \&[(\"low::wait\", \&[]), (\"high::run/' model.rs"
+rejects "a call that the model leaves out" '`high::run` calls `low::wait`' shaped "sed -i 's/(\"low::wait\".*)/ /' model.rs"
+rejects "a function outside the model that no step calls" 'has `low::open`, and no function of the model calls it' shaped "sed -i 's/(\"low::wait\"/(\"low::open\", \"x\"), &/' model.rs"
+
+# --- scripts/copied, and its line of the status issue -------------------------------------------------
+into=$temp/copies
+copy=$(printf 'fn copied(\n    of: u8,\n) -> u8 {\n' && printf '    of();\n%.0s' {1..8} && echo '}')
+for name in one two three; do
+  mkdir -p "$into/$name/.github" && git -C "$into/$name" init -q
+  printf '/// Docs of %s.\n%s\n\nfn own() {\n    %s();\n}\n' "$name" "$copy" "$name" >"$into/$name/a.rs"
+  echo "sum  a.rs" >"$into/$name/.github/shared.sha256" && git -C "$into/$name" add -A
+done
+copied_in() { "$root/scripts/copied" "$into"/{one,two,three}; }
+is "a shared file is no copy" "$(copied_in)" ""
+for name in one two three; do : >"$into/$name/.github/shared.sha256"; done
+is "an item of three repositories is one" "$(copied_in)" $'fn copied\tone/a.rs, two/a.rs, three/a.rs'
+rm "$into/three/.github/shared.sha256"
+is "a repository that hasn't joined counts too" "$(copied_in)" $'fn copied\tone/a.rs, two/a.rs, three/a.rs'
+eval "$(sed -n '/^copied() {/,/^}/p' "$root/scripts/watch")"
+issues() { : >"$FINDINGS" && clones=$into config=$into/repos.json copied && jq -r '"\(.level) \(.key)"' "$FINDINGS"; }
+echo '{"repos": [{"name": "one", "kind": "rust"}, {"name": "two", "kind": "rust"}, {"name": "three", "kind": "rust"}]}' >"$into/repos.json"
+is "the status issue gets a line for it" "$(issues)" "record copied:fn copied"
+sed -i 's/of: u8/of: u16/' "$into/three/a.rs"
+is "an item of two repositories is none yet" "$(copied_in)" ""
+sed -i 's/of: u16/of: u8/; /^    of();$/d' "$into"/*/a.rs
+is "a short item is none" "$(copied_in)" ""
+
+# --- shared/scripts/readme-names, and its issue ------------------------------------------------------
+into=$temp/clones/names
+mkdir -p "$into/src" "$into/derives/src" "$into/inner/src" "$into/scripts"
+printf '[workspace]\nmembers = ["derives", "inner"]\n[package]\nname = "names"\nversion = "0.1.0"\nedition = "2024"\nreadme = "README.md"\n' >"$into/Cargo.toml"
+printf '[package]\nname = "names-derives"\nversion = "0.1.0"\nedition = "2024"\n[lib]\nproc-macro = true\n' >"$into/derives/Cargo.toml"
+printf '[package]\nname = "names-inner"\nversion = "0.1.0"\nedition = "2024"\ndescription = "Internal to names, and not for direct use."\n' >"$into/inner/Cargo.toml"
+echo 'pub fn inner() {}' >"$into/inner/src/lib.rs"
+echo 'The derive `Event`.' >"$into/derives/README.md"
+printf '#[proc_macro_derive(Event)]\npub fn event(_: proc_macro::TokenStream) -> proc_macro::TokenStream { Default::default() }\n' >"$into/derives/src/lib.rs"
+cat >"$into/src/lib.rs" <<'RS'
+pub struct Run;
+impl Run { pub fn first(&self) {} }
+pub trait Marker {}
+#[macro_export] macro_rules! tables { () => {}; }
+#[doc(hidden)] pub fn hidden() {}
+mod private { #[allow(dead_code)] pub fn unreachable() {} }
+pub fn start() {}
+pub mod runs { pub fn update() {} }
+RS
+mentions() { printf '%s\n' "$1" >"$into/README.md" && (cd "$into" && "$root/shared/scripts/readme-names"); }
+rejects "a crate without docs" 'Run `cargo doc` before this' mentions '`start` and `runs::update`'
+cargo doc --quiet --no-deps --workspace --manifest-path "$into/Cargo.toml"
+accepts "a README with each function, and without the types, traits, methods, macros and hidden items" mentions '`start` and `runs::update`'
+accepts "a README with each function in an example" mentions $'```rust\nstart();\nnames::runs::update();\n```'
+rejects "a README that never names a function" 'README.md never names the function `start` of names.' mentions '`runs::update`'
+rejects "a name outside of code" 'the function `start`' mentions 'To start, call `runs::update`.'
+rejects "a method with the name of the function" 'the function `start`' mentions '`runs::update` and `server.start()`'
+rejects "a function of a module without its module" 'the function `runs::update`' mentions '`start`, then `cargo update`'
+echo 'None.' >"$into/derives/README.md"
+rejects "a README that never names a derive" 'derives/README.md never names the derive `Event` of names-derives.' mentions '`start` and `runs::update`'
+sed -i 's/href=/src=/g' "$into/target/doc/names/all.html"
+rejects "a list of items that it can't read" 'lists no item' mentions '`start` and `runs::update`'
+eval "$(sed -n '/^readme_names() {/,/^}/p' "$root/scripts/watch")"
+issues() { : >"$FINDINGS" && clones=$temp/clones readme_names names && jq -r '"\(.level) \(.key)"' "$FINDINGS"; }
+echo 'cargo doc --no-deps' >"$into/scripts/check"
+is "a repository that doesn't run the check gets an issue" "$(issues)" "issue readme-names:names"
+echo 'scripts/readme-names' >>"$into/scripts/check"
+is "one that runs it gets none" "$(issues)" ""
+
+# --- shared/scripts/workflow-limits, and its issue ---------------------------------------------------
+into=$temp/clones/limits
+mkdir -p "$into/scripts" "$into/.github/workflows"
+limits() { printf '%b' "$1" >"$into/.github/workflows/a.yml" && (cd "$into" && "$root/shared/scripts/workflow-limits"); }
+rejects "a folder without a workflow" 'has no workflow' "$root/shared/scripts/workflow-limits" "$into/scripts"
+head='on: push\npermissions:\n  contents: read\njobs:\n'
+limited='  one:\n    runs-on: x\n    timeout-minutes: 5\n    steps:\n      - run: x\n'
+accepts "jobs with a limit, and one that calls a workflow" limits "$head$limited  # A comment: here\n  two:\n    uses: ./x.yml\n"
+rejects "a workflow without permissions" 'a.yml names no `permissions`' limits "on: push\njobs:\n$limited"
+rejects "permissions of a job alone" 'a.yml names no `permissions`' limits "on: push\njobs:\n$limited    permissions:\n      contents: read\n"
+rejects "a job without a limit" 'the job `two` without a time limit' limits "$head$limited  two:\n    runs-on: x\n"
+rejects "a job with a limit on a step alone" 'the job `two` without a time limit' limits "$head  two:\n    steps:\n      - uses: x\n        timeout-minutes: 5\n$limited"
+rejects "a limit in a comment" 'the job `two` without a time limit' limits "$head  two:\n    # timeout-minutes: 5\n$limited"
+rejects "a job on one line" 'the job `two` without a time limit' limits "$head$limited  two: {runs-on: x, steps: []}\n"
+rejects "jobs that it can't read" 'no job that this check can read' limits "${head}    one:\n        timeout-minutes: 5\n"
+eval "$(sed -n '/^workflow_limits() {/,/^}/p' "$root/scripts/watch")"
+issues() { : >"$FINDINGS" && clones=$temp/clones workflow_limits limits && jq -r '"\(.level) \(.key)"' "$FINDINGS"; }
+echo 'cargo test' >"$into/scripts/check"
+is "a repository that doesn't check its limits gets an issue" "$(issues)" "issue workflow-limits:limits"
+echo 'scripts/workflow-limits' >>"$into/scripts/check"
+is "one that checks them gets none" "$(issues)" ""
+
+# --- shared/.claude/hooks/check-before-stop --------------------------------------------------------
+into=$temp/hook
+mkdir -p "$into/scripts"
+printf '#!/usr/bin/env bash\necho checked && exit 1\n' >"$into/scripts/check" && chmod +x "$into/scripts/check"
+echo one >"$into/README.md"
+git -C "$into" init -q && git -C "$into" add -A && git -C "$into" commit -qm main
+stops() { CLAUDE_PROJECT_DIR=$into "$root/shared/.claude/hooks/check-before-stop" <<<'{}'; }
+is "the stop hook leaves a clean tree alone" "$(stops)" ""
+echo two >"$into/README.md"
+accepts "it runs the checks after a change of the README" grep -q '"decision": "block"' <(stops)
+
+# --- shared/scripts/loosened ------------------------------------------------------------------------
+into=$temp/loosened
+mkdir -p "$into"/{src,tests,scripts,contract,.github/workflows,.cargo} "$temp/loosened-bin"
+cd "$into"
+git init -q
+printf '#![deny(missing_docs, clippy::panic)]\npub fn one() -> u8 {\n    1\n}\n' >src/lib.rs
+printf '#[test]\nfn first() {\n    assert_eq!(1, 1);\n    assert!(true);\n}\n\n#[laravel::test(flavor = "x")]\nasync fn second() {\n    assert!(true);\n}\n' >tests/a.rs
+printf '[package]\nname = "a"\n[lints.rust]\nunsafe_code = "forbid"\n[lints.clippy]\npedantic = { level = "warn", priority = -1 }\n' >Cargo.toml
+printf 'allow-panic-in-tests = true\ndisallowed-methods = [\n  { path = "std::thread::spawn", reason = "x" },\n  "std::env::set_var",\n]\n' >clippy.toml
+printf 'exclude_re = ["a"]\n' >.cargo/mutants.toml
+printf '#!/usr/bin/env bash\ncargo clippy --all-targets -- -D warnings\ncargo test\n' >scripts/check
+printf '* @me\n*.rs\n/clippy.toml @me\n/scripts/ @me\n/old @me\n' >.github/CODEOWNERS
+echo >old
+cat >.github/workflows/tests.yml <<'YML'
+on:
+  pull_request:
+
+jobs:
+  tests:
+    timeout-minutes: 10
+    steps:
+      - run: scripts/check
+  passed:
+    needs: [semver, tests]
+YML
+git add -A && git commit -qm before
+cat >"$temp/loosened-bin/gh" <<'SH'
+#!/usr/bin/env bash
+printf '%s\n' bug ${LABELED:-}
+SH
+chmod +x "$temp/loosened-bin/gh"
+loosened() {
+  (cd "$into" && git checkout -q -B change main && eval "${*: -1}" && git add -A && git commit -qm change --allow-empty &&
+    env PATH="$temp/loosened-bin:$PATH" GITHUB_REPOSITORY=o/r "${@:1:$#-1}" "$root/shared/scripts/loosened" main)
+}
+accepts "new code and a new test" loosened "printf '#[cfg(unix)]\npub fn two() {}\n' >>src/lib.rs; printf '#[test]\n#[ignore = \"slow\"]\nfn third() {}\n' >tests/b.rs"
+accepts "a field that serde skips" loosened "printf 'pub struct A {\n    #[serde(skip)]\n    a: u8,\n}\n' >>src/lib.rs"
+accepts "tests that move to another file" loosened "git mv tests/a.rs tests/b.rs"
+accepts "a test with another name" loosened "sed -i 's/fn second/fn other/' tests/a.rs"
+accepts "one more assertion" loosened "sed -i 's/    assert!(true);/&\n&/' tests/a.rs"
+rejects "an allowed lint" 'allow(dead_code)' loosened "sed -i '1i #![allow(dead_code)]' src/lib.rs"
+rejects "an expected lint with a reason, over lines" 'expect(clippy::panic)' loosened "printf '#[expect(\n    clippy::panic,\n    reason = \"a (good) one, in \\\\\n        [brackets\",\n)]\nfn two() {}\n' >>src/lib.rs"
+rejects "an allow in a cfg_attr" 'allow(unused)' loosened "sed -i '2i #[cfg_attr(test, allow(unused))]' src/lib.rs"
+rejects "a skip of the mutants" 'mutants::skip' loosened "sed -i '2i #[mutants::skip]' src/lib.rs"
+rejects "a lint of the library that goes" 'src/lib.rs no longer has `deny(clippy::panic)`' loosened "sed -i 's/, clippy::panic//' src/lib.rs"
+rejects "a test that goes" 'gone: `second`' loosened "sed -i '7,\$d' tests/a.rs"
+rejects "a file of tests that goes" 'gone: `first`, `second`' loosened "rm tests/a.rs"
+rejects "a test that becomes a comment" 'gone: `second`' loosened "sed -i '7,\$s|^|// |' tests/a.rs"
+rejects "an existing test that is ignored" 'The test `first` no longer runs' loosened "sed -i '1i #[ignore]' tests/a.rs"
+rejects "an existing test that a cfg leaves out" 'The test `first` no longer runs' loosened "sed -i '2i #[cfg(windows)]' tests/a.rs"
+rejects "a test with fewer assertions" 'The test `first` has fewer' loosened "sed -i 4d tests/a.rs"
+rejects "a lower lint" 'clippy::pedantic` from warn to allow' loosened "sed -i 's/\"warn\"/\"allow\"/' Cargo.toml"
+rejects "a lint that goes" 'rust::unsafe_code` from forbid to nothing' loosened "sed -i 3,4d Cargo.toml"
+rejects "a new lint that is allowed" 'clippy::panic` from its default to allow' loosened "echo 'panic = \"allow\"' >>Cargo.toml"
+accepts "a stricter lint and a new ban" loosened "sed -i 's/\"warn\"/\"deny\"/' Cargo.toml; sed -i 's/  \"std::env/  \"std::env::remove_var\",\n&/' clippy.toml"
+rejects "a ban that goes" 'clippy.toml no longer bans `std::thread::spawn`' loosened "sed -i /thread/d clippy.toml"
+rejects "a clippy.toml that hides the bans" 'contract/clippy.toml no longer bans' loosened "echo 'allow-panic-in-tests = true' >contract/clippy.toml"
+rejects "a higher threshold" 'too-many-lines-threshold' loosened "sed -i '1i too-many-lines-threshold = 900' clippy.toml"
+rejects "a mutant that is left out" 'exclude_re' loosened "sed -i 's/\"a\"/\"a\", \"b\"/' .cargo/mutants.toml"
+rejects "a file of rules without its owner" 'no longer has the line `/clippy.toml @me`' loosened "sed -i /clippy/d .github/CODEOWNERS"
+rejects "a file of rules whose owner is taken" 'takes the owner of `clippy.toml`' loosened "echo clippy.toml >>.github/CODEOWNERS"
+accepts "an owner of a file that is gone" loosened "rm old; sed -i /old/d .github/CODEOWNERS"
+rejects "a check that goes" 'scripts/check no longer runs `cargo test`' loosened "sed -i '/^cargo test/d' scripts/check"
+rejects "a check without its flags" 'no longer runs `cargo clippy' loosened "sed -i 's/ -- -D warnings//' scripts/check"
+rejects "a check that leaves tests out" 'no longer runs `cargo test`' loosened "sed -i 's/^cargo test/& --workspace --exclude a/' scripts/check"
+accepts "a check of more" loosened "sed -i 's/^cargo test/& --workspace/' scripts/check"
+rejects "a check whose failure is ignored" 'ignores a failure' loosened "sed -i 's/^cargo test/& || true/' scripts/check"
+rejects "a step whose failure is ignored" 'ignores a failure' loosened "sed -i 's/      - run.*/&\n        continue-on-error: true/' .github/workflows/tests.yml"
+rejects "a job that no longer counts" 'no longer needs `semver`' loosened "sed -i 's/semver, //' .github/workflows/tests.yml"
+rejects "a longer timeout" 'timeout of the job `tests`' loosened "sed -i 's/: 10/: 20/' .github/workflows/tests.yml"
+rejects "a workflow that no longer runs on a pull request" 'no longer runs on a pull request' loosened "sed -i 's/pull_request/push/' .github/workflows/tests.yml"
+rejects "a manifest that nobody can read" "can't be read" loosened "echo '[' >>Cargo.toml"
+rejects "a loosened guardrail, with another label" "An agent never sets it" loosened PR=1 "sed -i /thread/d clippy.toml"
+accepts "a loosened guardrail that the maintainer lets through" loosened PR=1 LABELED=loosening-approved "sed -i /thread/d clippy.toml"
+cd "$root"
+# This repository's own guardrails.
+own=$temp/own
+git clone -q "$root" "$own" 2>/dev/null
+own() { (cd "$own" && git checkout -q -B change "$1" && eval "$2" && git add -A && git commit -qm change && "$root/shared/scripts/loosened" "$1"); }
+start=$(git -C "$own" rev-parse HEAD)
+rejects "a test of this repository that goes" 'no longer has the tests `a new ignore`' own "$start" "sed -i '/^rejects \"a new ignore\"/d' tests/run"
+rejects "a branch rule with one more bypass" 'changes a branch rule' own "$start" "sed -i 's/bypass_actors: \[\]/bypass_actors: [1]/' scripts/setup-repo"
+rejects "a branch rule that goes" 'changes a branch rule: `name: "Owner"' own "$start" "sed -i '/^jq -n --argjson app/,/ruleset\$/d' scripts/setup-repo"
+accepts "a new branch rule" own "$start" "printf 'jq -n \x27{\n  name: \"Tags\"}\x27 | ruleset\n' >>scripts/setup-repo"
 
 # --- shared/scripts/lock-age -----------------------------------------------------------------------
 into=$temp/age
@@ -296,6 +625,24 @@ printf '\n[dependencies]\ntime = { version = "=0.3.34", features = ["parsing"] }
 is "a crate of someone else that fails is not" "$(upgraded outside)" outside
 [[ "$(jq -r .detail "$temp/upgrade/outside.out/demo-pr1.json")" == *"time@0.3.34"* ]] || fail "The detail doesn't name time@0.3.34."
 
+# --- scripts/upgrade: a new framework ---------------------------------------------------------------
+# A crate on the framework before, whose README names the crates of its log layers.
+new=$temp/upgrade/framework
+mkdir -p "$new/src"
+: >"$new/src/lib.rs"
+printf '[package]\nname = "redhaven-demo-of-the-tests"\nversion = "0.1.0"\nedition = "2024"\n\n[dependencies]\nlaravel-rust = "0.6"\n' >"$new/Cargo.toml"
+printf '\n[dev-dependencies]\nopentelemetry_sdk = "0.32"\ntracing-subscriber = "0.3.19"\n' >>"$new/Cargo.toml"
+printf 'It needs `laravel-rust` 0.6.\n\nlaravel-rust = "0.6"\nopentelemetry_sdk = { version = "0.32", features = ["logs"] }\ntracing-subscriber = "0.3"\nserde = "0.9"\n' >"$new/README.md"
+git init --quiet "$new"
+(cd "$new" && cargo generate-lockfile --quiet && git add -A && git commit --quiet -m main)
+jq -n '{id: "framework-1", repo: "framework", kind: "laravel-rust", version: "0.7.0"}' >"$temp/upgrade/framework.json"
+PREPARE=1 CLONE_FROM=$temp/upgrade "$root/scripts/upgrade" "$temp/upgrade/framework.json" "$temp/upgrade/moved" "$temp/upgrade/moved.out" >/dev/null 2>&1 ||
+  fail "The upgrade to a new framework stops."
+moved=$temp/upgrade/moved/framework-1/src
+is "a new framework moves its log layers in the README" "$(<"$moved/README.md")" \
+  $'It needs `laravel-rust` 0.7.\n\nlaravel-rust = "0.7"\nopentelemetry_sdk = { version = "0.33", features = ["logs"] }\ntracing-subscriber = "0.3"\nserde = "0.9"'
+is "and in the manifest, unless its line is right" "$(tail -n 2 "$moved/Cargo.toml")" $'opentelemetry_sdk = "0.33"\ntracing-subscriber = "0.3.19"'
+
 # --- scripts/plan and scripts/open: a repair ---------------------------------------------------------
 # The demo stands in for a repository on GitHub, with one pull request of Renovate that fails.
 (cd "$old" && git checkout --quiet . && git checkout --quiet main && git reset --quiet --hard "$(git rev-parse 'main^{/bad}')")
@@ -416,6 +763,77 @@ rated() { PATH="$temp/rating-bin:$PATH" rating "$@"; }
 is "a fault has the rating of the audit" "$(rated R-1 GHSA-1) $(rated R-3)" "high medium"
 is "one without it has the rating of GitHub" "$(rated R-2 GHSA-1) $(rated R-2 GHSA-0 CVE-1)" "critical low"
 is "one that nobody rated has none" "$(rated R-2) $(rated R-2 GHSA-0)" " "
+
+# --- scripts/watch: who loosened a guardrail ----------------------------------------------------------
+eval "$(sed -n '/^loosenings() {/,/^}/p' "$root/scripts/watch")"
+cat >"$temp/rating-bin/gh" <<'SH'
+#!/usr/bin/env bash
+[[ $2 == *'/demo/issues?labels=loosening-approved&state=all'* ]] || exit 1
+echo '[{"number": 1, "title": "An issue", "state": "open"}, {"number": 2, "title": "Delete a test", "state": "closed", "pull_request": {"merged_at": "2026-01-01"}},
+  {"number": 3, "title": "Allow a lint", "state": "open", "pull_request": {"merged_at": null}}]'
+SH
+: >"$FINDINGS"
+PATH="$temp/rating-bin:$PATH" loosenings demo
+is "the status issue lists each pull request with the label" "$(jq -r '"\(.level) \(.key) \(.body | capture("the (?<state>\\w+) pull").state)"' "$FINDINGS")" \
+  $'record loosened:demo#2 merged\nrecord loosened:demo#3 open'
+
+# --- scripts/permission-check, and its issue --------------------------------------------------------
+into=$temp/clones/demo
+mkdir -p "$into"
+# Checks a repository whose `CLAUDE.md` is `$1`, and whose `AGENTS.md` is this repository's section
+# after the edit `$2`.
+permitted() {
+  printf '%s\n' "$1" >"$into/CLAUDE.md"
+  sed "${2:-}" "$root/CLAUDE.md" >"$into/AGENTS.md"
+  "$root/scripts/permission-check" "$into"
+}
+accepts "the section in AGENTS.md" permitted @AGENTS.md
+accepts "the section in CLAUDE.md" permitted "$(cat "$root/CLAUDE.md")" d
+rejects "a section in a file that Claude doesn't load" "- ## Pull requests" permitted "See AGENTS.md."
+rejects "no section" "- ## Pull requests" permitted @AGENTS.md '/^## /,$d'
+rejects "a section without what needs the maintainer" "- Ask the maintainer first" permitted @AGENTS.md '/^Ask/d'
+rejects "a sentence in another section" "- Ask the maintainer first" permitted @AGENTS.md 's/^Ask/## Other\n\nAsk/'
+rm "$into/CLAUDE.md"
+rejects "a repository without CLAUDE.md" "Copy the section" "$root/scripts/permission-check" "$into"
+eval "$(sed -n '/^permission() {/,/^}/p' "$root/scripts/watch")"
+issues() { : >"$FINDINGS" && clones=$temp/clones permission demo && jq -r '"\(.level) \(.key)"' "$FINDINGS"; }
+is "a repository without the section gets an issue" "$(issues)" "issue permission:demo"
+permitted @AGENTS.md
+is "one with the section gets none" "$(issues)" ""
+
+# --- scripts/setup-repo --check, and its issue --------------------------------------------------------
+# GitHub, whose rules are the files of `$RULES`. It answers a ruleset after the jq edit `EDIT`.
+mkdir "$temp/rules-bin" "$temp/rules"
+cat >"$temp/rules-bin/gh" <<'SH'
+#!/usr/bin/env bash
+case "$*" in
+  *' -X POST '*/rulesets' '*) cat >"$RULES/$(($(ls "$RULES" | wc -l) + 1))" ;;
+  'api '*/rulesets' --jq '*) shopt -s nullglob && cd "$RULES" && for id in *; do jq --argjson id "$id" '. + {$id}' "$id"; done | jq -s . | jq -r "${*: -1}" ;;
+  'api '*/rulesets/?) jq "${EDIT:-.}" "$RULES/${2##*/}" ;;
+  *deployment-branch-policies' --jq '*) echo main ;;
+  *' --input -'*) cat >/dev/null ;;
+esac
+SH
+chmod +x "$temp/rules-bin/gh"
+ruled() { env PATH="$temp/rules-bin:$PATH" RULES="$temp/rules" "$@"; }
+checked() { ruled EDIT="$1" "$root/scripts/setup-repo" --check sourcery; }
+rejects "a workflow that changes the rules" "not a workflow" ruled GITHUB_ACTIONS=true "$root/scripts/setup-repo" sourcery
+ruled env -u GITHUB_ACTIONS "$root/scripts/setup-repo" sourcery >/dev/null
+accepts "the rules that the setup makes" checked .
+accepts "rules with a default that GitHub adds" checked '(.rules[].parameters | objects) += {allowed_merge_methods: ["merge"]}'
+accepts "rules whose bypasses GitHub hides" checked 'del(.bypass_actors)'
+rejects "a new bypass" 'The rule Checks has `bypass_actors`' checked '.bypass_actors += [{actor_id: 5, actor_type: "RepositoryRole", bypass_mode: "always"}]'
+rejects "a rule that is off" 'The rule Checks has `enforcement` at `"disabled"`' checked '.enforcement = "disabled"'
+rejects "a required check that is gone" '`rules.required_status_checks.required_status_checks`' checked '(.rules[].parameters.required_status_checks | arrays) |= .[:1]'
+rejects "a branch that can go" 'The rule Checks has `rules.deletion` at `null`' checked 'del(.rules[] | select(.type == "deletion"))'
+rejects "a branch that a rule leaves out" 'The rule Checks has `conditions.ref_name.exclude`' checked '.conditions.ref_name.exclude = ["refs/heads/main"]'
+eval "$(sed -n '/^rules() {/,/^}/p' "$root/scripts/watch")"
+issues() { : >"$FINDINGS" && ruled EDIT="$1" bash -c "$(declare -f rules fail finding); root=$root FINDINGS=$FINDINGS rules sourcery" && jq -r '"\(.level) \(.key)"' "$FINDINGS"; }
+is "a repository with other rules gets an issue" "$(issues '.enforcement = "disabled"')" "issue rules:sourcery"
+is "one with the right rules gets none" "$(issues .)" ""
+rejects "rules that GitHub doesn't show" "can't be read" issues error
+rm "$temp/rules/2"
+rejects "a repository without a rule" "The rule Owner is missing" checked .
 
 # --- scripts/setup --------------------------------------------------------------------------------
 accepts "the setup makes everything once, in order, and shows no key" \

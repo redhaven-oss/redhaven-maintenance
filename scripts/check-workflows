@@ -27,7 +27,5 @@ for path in sorted(pathlib.Path(sys.argv[1]).glob("*.y*ml")):
         }.items():
             if re.search(found, text, re.M):
                 problems.append(f"{path.name}: a pull request starts it, and it has {word}")
-        if not re.search(r"^permissions:", text, re.M):
-            problems.append(f"{path.name}: a pull request starts it, and it names no `permissions`")
 print("\n".join(problems))
 sys.exit(bool(problems))

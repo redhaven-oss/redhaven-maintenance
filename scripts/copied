@@ -1,0 +1,25 @@
+#!/usr/bin/env python3
+"""Lists the Rust items that repositories copy from each other: `scripts/copied clones/a clones/b ...`. Each
+line is an item of ten lines or more that three or more of them hold word for word, and its files. It leaves
+out the shared files, docs, and attributes."""
+
+import collections
+import pathlib
+import re
+import subprocess
+import sys
+
+ITEM = re.compile(r"^([a-z][^\n]*)[({\[]\n.*?^(?:\};?|[\])]+;)$", re.M | re.S)
+
+found = collections.defaultdict(dict)
+for folder in map(pathlib.Path, sys.argv[1:]):
+    sums = folder / ".github/shared.sha256"
+    shared = sums.read_text().split() if sums.exists() else []
+    for file in subprocess.run(["git", "-C", folder, "ls-files", "*.rs"], check=True, text=True, stdout=subprocess.PIPE).stdout.splitlines():
+        if file not in shared:
+            for item in ITEM.finditer((folder / file).read_text()):
+                if item[0].count("\n") >= 9:
+                    found[item[0]].setdefault(folder.name, file)
+for item, files in found.items():
+    if len(files) >= 3:
+        print(ITEM.match(item)[1].strip(), ", ".join(f"{name}/{file}" for name, file in files.items()), sep="\t")

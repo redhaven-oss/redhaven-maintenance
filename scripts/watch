@@ -197,11 +197,86 @@ unreleased() {
   fi
 }
 
+# What an agent may merge there, and what it asks about first. It isn't in `scripts/join-check`, because
+# a gap there stops the upgrades of the repository, and they don't need this.
+permission() {
+  local lacks
+  lacks=$("$root/scripts/permission-check" "$clones/$1") ||
+    finding issue "permission:$1" "$1 doesn't tell its agents what they may merge and release" "$lacks"
+}
+
+# What the branch rules hold. `scripts/join-check` looks only at whether they exist.
+rules() {
+  local differences
+  if ! differences=$("$root/scripts/setup-repo" --check "$1"); then
+    [ -n "$differences" ] || fail "The rules of $1 can't be read."
+    finding issue "rules:$1" "The rules of $1 on GitHub aren't the ones of scripts/setup-repo" "$differences"
+  fi
+}
+
+# The crate that compiles the Rust examples of the READMEs. `cargo test` runs the default members alone.
+examples() {
+  cargo metadata --no-deps --format-version 1 --manifest-path "$clones/$1/Cargo.toml" |
+    jq -e 'any(.workspace_default_members[]; test("/readme#"))' >/dev/null ||
+    finding issue "examples:$1" "$1 doesn't compile the Rust examples of its README" "$(
+      echo "So an example there can be wrong, and no check fails. To compile them, as [tenantry](https://github.com/$owner/tenantry/tree/main/readme) does:"
+      echo
+      echo "1. Add a crate \`readme/\` with \`publish = false\` to \`members\` and \`default-members\` of the workspace. Its dev-dependencies hold \`proc-macro2\` with the feature \`span-locations\`."
+      echo "2. Run \`scripts/sync $1 path/to/$1\` of this repository. It adds the check \`readme/tests/examples.rs\`."
+      echo "3. Write each example that \`cargo test\` then names into \`readme/tests/\`, with real code around it."
+    )"
+}
+
+# The shared checks that a repository runs in its own `scripts/check`.
+readme_names() {
+  grep -qx 'scripts/readme-names' "$clones/$1/scripts/check" ||
+    finding issue "readme-names:$1" "$1 doesn't check that its README names each public function" \
+      "Add the line \`scripts/readme-names\` after \`cargo doc\` in \`scripts/check\` of $1. Then name each function that it lists in the README."
+}
+workflow_limits() {
+  grep -qx 'scripts/workflow-limits' "$clones/$1/scripts/check" ||
+    finding issue "workflow-limits:$1" "$1 doesn't check that each job has a time limit" \
+      "Add the line \`scripts/workflow-limits\` to \`scripts/check\` of $1. Then add what it lists to the workflows."
+}
+
+# Code that could move to `shared/`.
+copied() {
+  local item files folders
+  mapfile -t folders < <(repos rust | sed "s|^|$clones/|")
+  "$root/scripts/copied" "${folders[@]}" >"$temp/copied"
+  while IFS=$'\t' read -r item files; do
+    finding record "copied:$item" "Three or more repositories hold a copy of \`$item\`" "It could move to \`shared/\`: $files."
+  done <"$temp/copied"
+}
+
+# Each pull request that loosened a guardrail with the maintainer's label. An agent acts as the maintainer
+# on GitHub, so the maintainer looks at this list for a label that they didn't set.
+loosenings() {
+  local page number title state
+  for ((page = 1; ; page++)); do
+    gh api "repos/$owner/$1/issues?labels=loosening-approved&state=all&per_page=100&page=$page" >"$temp/page"
+    while IFS=$'\t' read -r number state title; do
+      finding record "loosened:$1#$number" "$1#$number may loosen a guardrail" \
+        "The label \`loosening-approved\` is on the $state pull request [$title](https://github.com/$owner/$1/pull/$number)."
+    done < <(jq -r '.[] | select(.pull_request) | [.number, if .pull_request.merged_at then "merged" else .state end, .title] | @tsv' "$temp/page")
+    if [ "$(jq length "$temp/page")" -lt 100 ]; then break; fi
+  done
+}
+
 malicious
+loosenings "$home"
+rules "$home"
+copied
 for name in $(jq -r '.repos[].name' "$config"); do
   keys "$name"
   schedules "$name"
+  permission "$name"
+  rules "$name"
   if [ "$(kind_of "$name")" = rust ]; then
+    examples "$name"
+    readme_names "$name"
+    workflow_limits "$name"
+    loosenings "$name"
     releases "$name"
     faults "$name"
   else
