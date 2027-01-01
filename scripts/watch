@@ -227,6 +227,13 @@ examples() {
     )"
 }
 
+# The check that a README names each public function. `scripts/check` is the repository's own.
+readme_names() {
+  grep -qx 'scripts/readme-names' "$clones/$1/scripts/check" ||
+    finding issue "readme-names:$1" "$1 doesn't check that its README names each public function" \
+      "Add the line \`scripts/readme-names\` after \`cargo doc\` in \`scripts/check\` of $1. Then name each function that it lists in the README."
+}
+
 # Each pull request that loosened a guardrail with the maintainer's label. An agent acts as the maintainer
 # on GitHub, so the maintainer looks at this list for a label that they didn't set.
 loosenings() {
@@ -251,6 +258,7 @@ for name in $(jq -r '.repos[].name' "$config"); do
   rules "$name"
   if [ "$(kind_of "$name")" = rust ]; then
     examples "$name"
+    readme_names "$name"
     loosenings "$name"
     releases "$name"
     faults "$name"

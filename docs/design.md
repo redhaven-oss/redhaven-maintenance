@@ -108,6 +108,7 @@ Without `ignorePresets`, Renovate skips `examples/`. `"ignorePaths": []` doesn't
 | File | Shared by |
 | --- | --- |
 | `.claude/settings.json`, `scripts/rules-changed`, `scripts/loosened`, `scripts/tag-release`, `.claude/hooks/check-before-stop` | all five |
+| `scripts/readme-names` | all five. It fails when a README never names a public function, attribute, or derive of its crate. Each `scripts/check` runs it after `cargo doc`, whose list it reads. It leaves out types, traits, methods, and macros, because a README often has no reason to name one |
 | `scripts/semver`, `scripts/mutants-in-diff`, `mutants.yml`, `.cargo/mutants.toml`, `.config/nextest.toml` | each repository whose copy already matches, two to four of them |
 | `scripts/publish`, `release.yml` | sourcery, conveyance, secret-loader |
 | `readme/tests/examples.rs` | each repository with the crate `readme/`. Elsewhere Cargo would publish the file with the crate around it, so `scripts/sync` leaves it out. It also checks that each README names the framework's version in `Cargo.lock`, in the words that `scripts/upgrade` updates |
@@ -279,6 +280,7 @@ While an urgent issue is open, the `age` check fails everywhere, so nothing merg
 - the agents of a repository don't load the section "Pull requests and releases", which `scripts/permission-check` looks for. The bot's work there goes on
 - a rule of a repository isn't the one that `scripts/setup-repo` makes, which `scripts/setup-repo --check` compares. The bot's work there goes on. GitHub hides who can bypass a rule from the App, because the App can't change rules. So only the maintainer's login compares the bypasses
 - `cargo test` of a Rust repository doesn't run the crate `readme/`, which compiles the Rust examples of its READMEs
+- `scripts/check` of a Rust repository doesn't run `scripts/readme-names`
 
 **Rejected.** A second repository that watches this one, which can stop for the same reason. A regular "all is well" message, whose absence nobody notices.
 
