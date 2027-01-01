@@ -173,6 +173,28 @@ is "a repository that doesn't run the check gets an issue" "$(issues)" "issue re
 echo 'scripts/readme-names' >>"$into/scripts/check"
 is "one that runs it gets none" "$(issues)" ""
 
+# --- shared/scripts/workflow-limits, and its issue ---------------------------------------------------
+into=$temp/clones/limits
+mkdir -p "$into/scripts" "$into/.github/workflows"
+limits() { printf '%b' "$1" >"$into/.github/workflows/a.yml" && (cd "$into" && "$root/shared/scripts/workflow-limits"); }
+rejects "a folder without a workflow" 'has no workflow' "$root/shared/scripts/workflow-limits" "$into/scripts"
+head='on: push\npermissions:\n  contents: read\njobs:\n'
+limited='  one:\n    runs-on: x\n    timeout-minutes: 5\n    steps:\n      - run: x\n'
+accepts "jobs with a limit, and one that calls a workflow" limits "$head$limited  # A comment: here\n  two:\n    uses: ./x.yml\n"
+rejects "a workflow without permissions" 'a.yml names no `permissions`' limits "on: push\njobs:\n$limited"
+rejects "permissions of a job alone" 'a.yml names no `permissions`' limits "on: push\njobs:\n$limited    permissions:\n      contents: read\n"
+rejects "a job without a limit" 'the job `two` without a time limit' limits "$head$limited  two:\n    runs-on: x\n"
+rejects "a job with a limit on a step alone" 'the job `two` without a time limit' limits "$head  two:\n    steps:\n      - uses: x\n        timeout-minutes: 5\n$limited"
+rejects "a limit in a comment" 'the job `two` without a time limit' limits "$head  two:\n    # timeout-minutes: 5\n$limited"
+rejects "a job on one line" 'the job `two` without a time limit' limits "$head$limited  two: {runs-on: x, steps: []}\n"
+rejects "jobs that it can't read" 'no job that this check can read' limits "${head}    one:\n        timeout-minutes: 5\n"
+eval "$(sed -n '/^workflow_limits() {/,/^}/p' "$root/scripts/watch")"
+issues() { : >"$FINDINGS" && clones=$temp/clones workflow_limits limits && jq -r '"\(.level) \(.key)"' "$FINDINGS"; }
+echo 'cargo test' >"$into/scripts/check"
+is "a repository that doesn't check its limits gets an issue" "$(issues)" "issue workflow-limits:limits"
+echo 'scripts/workflow-limits' >>"$into/scripts/check"
+is "one that checks them gets none" "$(issues)" ""
+
 # --- shared/.claude/hooks/check-before-stop --------------------------------------------------------
 into=$temp/hook
 mkdir -p "$into/scripts"

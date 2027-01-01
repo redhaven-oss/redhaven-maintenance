@@ -25,6 +25,7 @@ concurrency:
 jobs:
   check:
     runs-on: ubuntu-latest
+    timeout-minutes: 60
     outputs:
       new: ${{ steps.version.outputs.new }}
       version: ${{ steps.version.outputs.version }}
@@ -71,6 +72,7 @@ jobs:
     needs: check
     if: needs.check.outputs.new == 'true'
     runs-on: ubuntu-latest
+    timeout-minutes: 60
     environment: release
     permissions:
       contents: write

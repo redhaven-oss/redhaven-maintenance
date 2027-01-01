@@ -14,6 +14,7 @@ jobs:
   # The branch rules ask for this job.
   passed:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -27,7 +28,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           PR: ${{ github.event.pull_request.number }}
-      # shellcheck and actionlint, at the versions that Renovate raises.
+      # shellcheck, actionlint and Ruff, at the versions that Renovate raises.
       - run: |
           python3 -m venv "$RUNNER_TEMP/tools"
           "$RUNNER_TEMP/tools/bin/pip" install --quiet -r requirements.txt

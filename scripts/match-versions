@@ -4,6 +4,7 @@
 `reports` has lines `ecosystem<tab>name<tab>range<tab>id`, with a range of GitHub's advisories such as
 `>= 1.0, < 1.2`. `used` has lines `ecosystem name version`. Without a version, the name is enough."""
 
+import pathlib
 import re
 import sys
 
@@ -31,11 +32,11 @@ def named(version, limits):
 
 
 reports = {}
-for line in open(sys.argv[1]):
-    ecosystem, name, limits, report = line.rstrip("\n").split("\t")
+for line in pathlib.Path(sys.argv[1]).read_text().splitlines():
+    ecosystem, name, limits, report = line.split("\t")
     # A crate's `-` and `_` are one name on crates.io, and GitHub ignores the case of an Action.
     reports.setdefault((ecosystem, name.lower().replace("_", "-")), []).append((limits, report))
-for line in open(sys.argv[2]):
+for line in pathlib.Path(sys.argv[2]).read_text().splitlines():
     ecosystem, name, version = (line.split() + [""])[:3]
     key = name.lower().replace("_", "-")
     if ecosystem == "actions":

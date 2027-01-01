@@ -1,5 +1,11 @@
 # redhaven-maintenance
 
+Install the tools once with `pip install -r requirements.txt`. Run `scripts/check` before you finish a change. It runs what CI runs: the linters of the shell scripts, the Python scripts and the workflows, and `tests/run`, which tests each script that decides something.
+
+`docs/design.md` says what each part does and why. When a change makes a sentence there wrong, correct it in the same pull request.
+
+`shared/` holds the files that the Rust repositories share. The next daily run copies a change to all of them.
+
 ## Pull requests and releases
 
 The maintainer gives an agent that works at their request this standing permission, for its own pull requests:
