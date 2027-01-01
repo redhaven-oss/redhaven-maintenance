@@ -59,7 +59,8 @@
         "scripts/mutants-in-diff": "runs for each adapter",
         "scripts/oracles": "runs its own oracles",
         "scripts/publish": "each adapter has a version of its own",
-        "scripts/semver": "each adapter has a version of its own"
+        "scripts/semver": "each adapter has a version of its own",
+        "tests/architecture/model.rs": "its models name each async function, so it reads them itself"
       }
     },
     {

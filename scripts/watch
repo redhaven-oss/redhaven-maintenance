@@ -239,6 +239,16 @@ workflow_limits() {
       "Add the line \`scripts/workflow-limits\` to \`scripts/check\` of $1. Then add what it lists to the workflows."
 }
 
+# Code that could move to `shared/`.
+copied() {
+  local item files folders
+  mapfile -t folders < <(repos rust | sed "s|^|$clones/|")
+  "$root/scripts/copied" "${folders[@]}" >"$temp/copied"
+  while IFS=$'\t' read -r item files; do
+    finding record "copied:$item" "Three or more repositories hold a copy of \`$item\`" "It could move to \`shared/\`: $files."
+  done <"$temp/copied"
+}
+
 # Each pull request that loosened a guardrail with the maintainer's label. An agent acts as the maintainer
 # on GitHub, so the maintainer looks at this list for a label that they didn't set.
 loosenings() {
@@ -256,6 +266,7 @@ loosenings() {
 malicious
 loosenings "$home"
 rules "$home"
+copied
 for name in $(jq -r '.repos[].name' "$config"); do
   keys "$name"
   schedules "$name"
