@@ -39,8 +39,11 @@ for package in metadata["packages"]:
         docs = pathlib.Path(metadata["target_directory"], "doc", target["name"], "all.html")
         if not docs.exists():
             sys.exit(f"{package['name']} has no docs in {docs}. Run `cargo doc` before this, as scripts/check does.")
-        for modules, kind, name in re.findall(r'href="((?:\w+/)*)(fn|attr|derive)\.(\w+)\.html"', docs.read_text()):
-            if not names(path.read_text(), kind, modules.rstrip("/").rpartition("/")[2], name):
+        items = re.findall(r'href="((?:\w+/)*)(\w+)\.(\w+)\.html"', docs.read_text())
+        if not items:
+            sys.exit(f"{docs} lists no item, so this can't check anything. If a new Rust writes the list in another way, read that here.")
+        for modules, kind, name in items:
+            if kind in KINDS and not names(path.read_text(), kind, modules.rstrip("/").rpartition("/")[2], name):
                 item = "::".join([*modules.split("/")[:-1], name])
                 missing.append(f"{path.relative_to(metadata['workspace_root'])} never names the {KINDS[kind]} `{item}` of {package['name']}.")
 if missing:

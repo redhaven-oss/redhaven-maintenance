@@ -164,6 +164,8 @@ rejects "a method with the name of the function" 'the function `start`' mentions
 rejects "a function of a module without its module" 'the function `runs::update`' mentions '`start`, then `cargo update`'
 echo 'None.' >"$into/derives/README.md"
 rejects "a README that never names a derive" 'derives/README.md never names the derive `Event` of names-derives.' mentions '`start` and `runs::update`'
+sed -i 's/href=/src=/g' "$into/target/doc/names/all.html"
+rejects "a list of items that it can't read" 'lists no item' mentions '`start` and `runs::update`'
 eval "$(sed -n '/^readme_names() {/,/^}/p' "$root/scripts/watch")"
 issues() { : >"$FINDINGS" && clones=$temp/clones readme_names names && jq -r '"\(.level) \(.key)"' "$FINDINGS"; }
 echo 'cargo doc --no-deps' >"$into/scripts/check"
