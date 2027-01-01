@@ -7,8 +7,12 @@ cd "$(dirname "$0")/.."
 mapfile -t scripts < <(grep -lE '^#!/usr/bin/env bash|^# shellcheck shell=bash' scripts/* tests/run)
 # SC1091, SC2154 and SC2034: shellcheck doesn't follow `scripts/lib`. SC2016: Perl's own variables.
 shellcheck --exclude=SC1091,SC2154,SC2034,SC2016 "${scripts[@]}"
+# FURB167 wants `re.MULTILINE` in place of `re.M`.
+mapfile -t python < <(grep -lE '^#!/usr/bin/env python3' scripts/* shared/scripts/*)
+ruff check --quiet --no-cache --ignore=FURB167 "${python[@]}" tests/setup.py
 actionlint
 scripts/check-workflows .github/workflows
+shared/scripts/workflow-limits
 scripts/permission-check .
 
 # The shared files as a repository gets them.
@@ -19,5 +23,6 @@ scripts/sync secret-loader "$copy"
 grep -lE '^#!/usr/bin/env bash' "$copy"/scripts/* "$copy"/.claude/hooks/* | xargs shellcheck --exclude=SC2016
 actionlint "$copy"/.github/workflows/*.yml
 scripts/check-workflows "$copy/.github/workflows"
+shared/scripts/workflow-limits "$copy/.github/workflows"
 
 tests/run

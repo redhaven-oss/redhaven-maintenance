@@ -227,11 +227,16 @@ examples() {
     )"
 }
 
-# The check that a README names each public function. `scripts/check` is the repository's own.
+# The shared checks that a repository runs in its own `scripts/check`.
 readme_names() {
   grep -qx 'scripts/readme-names' "$clones/$1/scripts/check" ||
     finding issue "readme-names:$1" "$1 doesn't check that its README names each public function" \
       "Add the line \`scripts/readme-names\` after \`cargo doc\` in \`scripts/check\` of $1. Then name each function that it lists in the README."
+}
+workflow_limits() {
+  grep -qx 'scripts/workflow-limits' "$clones/$1/scripts/check" ||
+    finding issue "workflow-limits:$1" "$1 doesn't check that each job has a time limit" \
+      "Add the line \`scripts/workflow-limits\` to \`scripts/check\` of $1. Then add what it lists to the workflows."
 }
 
 # Each pull request that loosened a guardrail with the maintainer's label. An agent acts as the maintainer
@@ -259,6 +264,7 @@ for name in $(jq -r '.repos[].name' "$config"); do
   if [ "$(kind_of "$name")" = rust ]; then
     examples "$name"
     readme_names "$name"
+    workflow_limits "$name"
     loosenings "$name"
     releases "$name"
     faults "$name"
