@@ -4,6 +4,7 @@
 
 ## tenantry
 
+- `redhaven-tenantry-readme` (not published) uses `laravel-rust` for dev
 - `redhaven-tenantry` uses `laravel-rust-database` for dev
 - `redhaven-tenantry` uses `laravel-rust`
 - `redhaven-tenantry` uses `laravel-rust` for dev
@@ -12,11 +13,14 @@
 ## sourcery
 
 - `redhaven-sourcery-compile-errors` (not published) uses `laravel-rust` for dev
+- `redhaven-sourcery-readme` (not published) uses `laravel-rust` for dev
 - `redhaven-sourcery-with-tenantry` (not published) uses `laravel-rust` for dev
 - `redhaven-sourcery-with-tenantry` (not published) uses `redhaven-tenantry` for dev
 - `redhaven-sourcery` uses `laravel-rust`
 - `redhaven-sourcery` uses `laravel-rust` for dev
 - `redhaven-sourcery` uses `redhaven-tenant-contract`
+- `sourcery-showcase` (not published) uses `laravel-rust`
+- `sourcery-showcase` (not published) uses `redhaven-tenantry`
 
 ## conveyance
 
@@ -29,6 +33,8 @@
 - `conveyance-showcase` (not published) uses `laravel-rust`
 - `redhaven-conveyance-prototypes` (not published) uses `laravel-rust`
 - `redhaven-conveyance-prototypes` (not published) uses `laravel-rust` for dev
+- `redhaven-conveyance-readme` (not published) uses `laravel-rust` for dev
+- `redhaven-conveyance-readme` (not published) uses `redhaven-tenantry` for dev
 - `redhaven-conveyance-with-tenantry` (not published) uses `laravel-rust` for dev
 - `redhaven-conveyance-with-tenantry` (not published) uses `redhaven-tenant-contract` for dev
 - `redhaven-conveyance-with-tenantry` (not published) uses `redhaven-tenantry` for dev
@@ -38,6 +44,13 @@
 
 ## tenant-adapters
 
+- `redhaven-tenant-adapters-readme` (not published) uses `laravel-rust` for dev
+- `redhaven-tenant-adapters-readme` (not published) uses `redhaven-tenantry` for dev
+- `redhaven-tenant-adapters-readme` (not published) uses `spatie-laravel-activitylog` for dev
+- `redhaven-tenant-adapters-readme` (not published) uses `spatie-laravel-medialibrary` for dev
+- `redhaven-tenant-adapters-readme` (not published) uses `spatie-laravel-permission` for dev
+- `redhaven-tenant-adapters-readme` (not published) uses `spatie-laravel-tags` for dev
+- `redhaven-tenant-adapters-readme` (not published) uses `spatie-laravel-webhook-client` for dev
 - `redhaven-tenant-adapters-with-tenantry` (not published) uses `laravel-rust` for dev
 - `redhaven-tenant-adapters-with-tenantry` (not published) uses `redhaven-tenantry` for dev
 - `redhaven-tenant-adapters-with-tenantry` (not published) uses `spatie-laravel-activitylog` for dev
@@ -68,6 +81,7 @@
 
 ## secret-loader
 
+- `redhaven-secret-loader-readme` (not published) uses `laravel-rust` for dev
 - `redhaven-secret-loader-with-tenantry` (not published) uses `laravel-rust` for dev
 - `redhaven-secret-loader-with-tenantry` (not published) uses `redhaven-tenantry` for dev
 - `redhaven-secret-loader` uses `laravel-rust`
