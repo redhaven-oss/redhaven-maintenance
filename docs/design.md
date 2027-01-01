@@ -113,6 +113,8 @@ Without `ignorePresets`, Renovate skips `examples/`. `"ignorePaths": []` doesn't
 | `scripts/semver`, `scripts/mutants-in-diff`, `mutants.yml`, `.cargo/mutants.toml`, `.config/nextest.toml` | each repository whose copy already matches, two to four of them |
 | `scripts/publish`, `release.yml` | sourcery, conveyance, secret-loader |
 | `readme/tests/examples.rs` | each repository with the crate `readme/`. Elsewhere Cargo would publish the file with the crate around it, so `scripts/sync` leaves it out. It also checks that each README names the framework's version in `Cargo.lock`, in the words that `scripts/upgrade` updates |
+| `tests/architecture/shape.rs` | all five. The rules of the modules, the surfaces, the comments and the docs of a library, as functions. The `tests/architecture.rs` of each package names its libraries, and has a test for each rule. Clippy fails when it leaves one out, because the function is then unused |
+| `tests/architecture/model.rs` | the four with a model of `src/`. The rules that keep a Stateright model beside its code, in the same way |
 | `scripts/check`, `clippy.toml`, `tests.yml`, `oracle.yml` | nobody: each repository owns its own |
 
 **Rejected.** Reusable workflows, because `scripts/check` and the agent's hook need the files on disk. Shared files with settings, because they are harder to read than copies.
@@ -282,6 +284,8 @@ While an urgent issue is open, the `age` check fails everywhere, so nothing merg
 - a rule of a repository isn't the one that `scripts/setup-repo` makes, which `scripts/setup-repo --check` compares. The bot's work there goes on. GitHub hides who can bypass a rule from the App, because the App can't change rules. So only the maintainer's login compares the bypasses
 - `cargo test` of a Rust repository doesn't run the crate `readme/`, which compiles the Rust examples of its READMEs
 - `scripts/check` of a Rust repository doesn't run `scripts/readme-names` or `scripts/workflow-limits`
+
+The status issue lists each item of Rust code, of ten lines or more, that three or more repositories hold word for word. `scripts/copied` finds them. It says where a file of `shared/` would take the place of copies, and nobody has to act on it.
 
 **Rejected.** A second repository that watches this one, which can stop for the same reason. A regular "all is well" message, whose absence nobody notices.
 
