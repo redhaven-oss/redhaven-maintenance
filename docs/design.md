@@ -188,13 +188,15 @@ If the subscription's allowance runs out, the try doesn't count, and the bot tri
 
 **Decision.** A pull request merges unattended when it changes only the versions of other people's packages, or of Rust, and only in the Rust repositories. It needs every check to pass and 3 days of age. The `age` check, `scripts/lock-age`, reads `Cargo.toml`, `Cargo.lock`, `package.json`, `package-lock.json` and `rust-toolchain.toml`, and fails when anything else in them changes.
 
-Two more kinds merge on the same terms. The bot's move to a new framework may change the framework's versions and raise our own, which publishes our crates. Renovate may change Spatie's versions, the versions of Docker's official images in a `compose.yaml`, and a version that fixes a known fault, which doesn't wait 3 days.
+Two more kinds merge on the same terms. The bot's move to a new framework may change the framework's versions and raise our own, which publishes our crates. Renovate may change Spatie's versions, the versions of Docker's official images in a `compose.yaml`, and a version that fixes a known fault, which doesn't wait 3 days. Its updates of the lock files may also raise our own crates, once they are 3 days old. The manifests still name which versions fit.
 
 A pull request of the bot or of Renovate may also hold the model's repair of our code. It merges unattended when the patch check passes, unless it changes a file that `CODEOWNERS` lists by path. Those hold rules, so they wait for the maintainer.
 
 These still need the maintainer: a release that isn't for a new framework, a changed `=` pin, and a breaking version of a crate whose types are in our public API. `scripts/lock-age` finds those: it builds the documentation of each crate that we publish as JSON, and lists the crates that its public items name.
 
 **This changed after Phase 4.** The first decision was lock files and Rust only. The first day showed that this left most of Renovate's pull requests to the maintainer, one line each. The first week showed the same for repairs and for breaking versions that no user sees. The first framework release showed it for the framework: five pull requests that passed everything, and each waited for the maintainer. They then dropped the rule that nothing publishes without them, for maintenance.
+
+**This changed on 2 January 2027.** Our own crates in a lock file needed the maintainer, whatever their age. One new version of ours would then have held back each update of the lock files, with the fixes of known faults in it.
 
 **Files with an owner.** `age` runs from the pull request itself, so it can't judge a change of the checks or the workflows. `scripts/merge` in the daily run does, from here. It merges the bot's copies of `shared/` when they are what `shared/` holds, and Renovate's updates that change only versions. An Action's new commit has to be the one of its tag. For this, the bot can bypass the second rule below, in a pull request. It can't bypass the first.
 
