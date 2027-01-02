@@ -173,17 +173,19 @@ schedules() {
   done
 }
 
-# Renovate opens pull requests nearly each week. None for 30 days means that it stopped.
+# Renovate updates the lock files of a Rust repository twice a week. That alone brings the fix of a known
+# fault in a package that no manifest names. When Cargo or npm fails at it, only Renovate's log says so.
 renovate() {
-  local since name last newest=0
-  since=$(git -C "$root" log --diff-filter=A --format=%ct -- default.json | tail -n 1)
-  if [ "${since:-$now}" -gt $((now - 30 * day)) ]; then return; fi
-  for name in $(jq -r '.repos[].name' "$config"); do
-    last=$(gh api "repos/$owner/$name/issues?creator=renovate%5Bbot%5D&state=all&per_page=1" --jq '.[0].created_at // "1970-01-01T00:00:00Z" | fromdate')
-    if [ "$last" -gt "$newest" ]; then newest=$last; fi
+  local name joined last stale=()
+  for name in $(repos rust); do
+    joined=$(git -C "$clones/$name" log --diff-filter=A --format=%ct -- renovate.json | tail -n 1)
+    last=$(gh api "repos/$owner/$name/pulls?state=all&head=$owner:renovate/lock-file-maintenance&per_page=1" \
+      --jq '.[0] | if .state == "open" then now | floor else .created_at // "1970-01-01T00:00:00Z" | fromdate end')
+    if [ "${joined:-0}" -le $((now - 14 * day)) ] && [ "$last" -le $((now - 14 * day)) ]; then stale+=("$name"); fi
   done
-  if [ $((now - newest)) -gt $((30 * day)) ]; then
-    finding issue renovate "Renovate opened no pull request for 30 days" "Look at https://developer.mend.io for its log. If Mend ended the free plan, run Renovate in a workflow here, with the same rules."
+  if [ ${#stale[@]} -gt 0 ]; then
+    finding issue renovate "Renovate updated no lock file for 14 days in ${stale[*]}" \
+      "Look for \"artifact update failed\" in its log at https://developer.mend.io. Cargo can't update a lock file while a manifest asks for a version that is younger than \`minimumReleaseAge\` of \`default.json\`. If Mend ended the free plan, run Renovate in a workflow here, with the same rules."
   fi
 }
 

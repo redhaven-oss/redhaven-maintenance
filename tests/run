@@ -812,6 +812,32 @@ PATH="$temp/rating-bin:$PATH" loosenings demo
 is "the status issue lists each pull request with the label" "$(jq -r '"\(.level) \(.key) \(.body | capture("the (?<state>\\w+) pull").state)"' "$FINDINGS")" \
   $'record loosened:demo#2 merged\nrecord loosened:demo#3 open'
 
+# --- scripts/watch: lock files that Renovate no longer updates -----------------------------------------
+eval "$(sed -n '/^renovate() {/,/^}/p' "$root/scripts/watch")"
+cat >"$temp/rating-bin/gh" <<'SH'
+#!/usr/bin/env bash
+[[ $2 == */demo/pulls?state=all*head=*:renovate/lock-file-maintenance* ]] || exit 1
+jq "${*: -1}" <<<"$PULLS"
+SH
+# What the watch says about `demo`, which joined on the day `$1`, and has the pull requests `$2`.
+quiet() (
+  mkdir -p "$temp/quiet/demo" && cd "$temp/quiet/demo" && git init -q && echo '{}' >renovate.json && git add -A
+  GIT_COMMITTER_DATE="$1T00:00:00Z" git commit -qm join
+  cd "$root" && rm -f "$FINDINGS" && touch "$FINDINGS"
+  echo '{"repos": [{"name": "demo", "kind": "rust"}]}' >"$temp/quiet/repos.json"
+  config=$temp/quiet/repos.json clones=$temp/quiet now=$(date -d 2026-02-01 +%s) day=86400 PULLS=$2 PATH="$temp/rating-bin:$PATH"
+  export PULLS
+  renovate
+  rm -rf "$temp/quiet"
+  jq -r '"\(.level) \(.title)"' "$FINDINGS"
+)
+late='issue Renovate updated no lock file for 14 days in demo'
+is "a repository whose lock files never changed" "$(quiet 2026-01-01 '[]')" "$late"
+is "one whose last update is old" "$(quiet 2026-01-01 '[{"state": "closed", "created_at": "2026-01-10T00:00:00Z"}]')" "$late"
+is "one with a new update" "$(quiet 2026-01-01 '[{"state": "closed", "created_at": "2026-01-25T00:00:00Z"}]')" ""
+is "one whose update is open" "$(quiet 2026-01-01 '[{"state": "open", "created_at": "2026-01-10T00:00:00Z"}]')" ""
+is "one that joined a week ago" "$(quiet 2026-01-25 '[]')" ""
+
 # --- scripts/attention ------------------------------------------------------------------------------
 mkdir "$temp/attention-bin"
 # GitHub, where `tenantry` has one of each thing, `sourcery` has nothing, and the rest can't be read.

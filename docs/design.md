@@ -79,6 +79,10 @@ There is no database. State lives in GitHub: pull requests, issues, and one pinn
 
 Without `ignorePresets`, Renovate skips `examples/`. `"ignorePaths": []` doesn't fix that. Without the rule, it raised `=0.1.7` to `=0.1.8`.
 
+**Lock files** change twice a week, on Monday and Thursday. Renovate raises a package that no manifest names only there, also when it has a known fault, so this brings such a fix without anyone's help.
+
+**This changed on 2 January 2027.** It was once a week, and its first Monday brought nothing. Our own script had moved each repository to laravel-rust 0.7.0 the day before. Cargo then finds no version that is 3 days old, and updates nothing. Renovate says so only in its log. Two days that are 3 days apart can't both fail because of one release, and the watch list of decision 12 finds a repository without such an update.
+
 ### 3. Dependency graph
 
 **Decision.** A script builds it from `cargo metadata --no-deps` for each `Cargo.toml`, on every run. A copy without versions is committed for people to read. The bot never reads that copy.
@@ -280,7 +284,7 @@ While an urgent issue is open, the `age` check fails everywhere, so nothing merg
 
 - a scheduled workflow is disabled or overdue, which GitHub does in public repositories after 60 days without activity
 - a scheduled test run failed
-- Renovate opened no pull request anywhere for 30 days
+- Renovate updated no lock file of a Rust repository for 14 days
 - a repository can't be read, or crates.io doesn't have the version on `main`
 - evidence-kit has had unreleased changes for 30 days
 - the agents of a repository don't load the section "Pull requests and releases", which `scripts/permission-check` looks for. The bot's work there goes on
@@ -369,7 +373,7 @@ The current repositories join the same way, secret-loader first.
 | The model weakens an ordinary test | The checks don't catch this. The pull request names each file, and a release can go out before anyone looks |
 | Someone edits a shared file and its checksum | The central run compares with the master, and opens a pull request |
 | A shared file has a bug | It reaches each repository by pull request, and each one's CI runs first |
-| Mend ends its free plan | Renovate goes quiet, and an issue opens after 30 days. We run it ourselves, with the same rules |
+| Mend ends its free plan | Renovate goes quiet, and an issue opens after 14 days. We run it ourselves, with the same rules |
 | The Claude token ends | An issue opens 30 days before. After that, breaks wait for the maintainer |
 | The App's key is stolen | It can open pull requests and push branches. Code on a branch of Renovate or of the bot can then reach `main` and crates.io, if it passes every check. So can a file of rules, because the bot bypasses the owner's approval. Runbook |
 | A lock file merges just as an urgent issue opens | Possible, because its check already passed. The runbook includes a look at the last merges |
