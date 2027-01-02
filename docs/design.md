@@ -286,6 +286,16 @@ While an urgent issue is open, the `age` check fails everywhere, so nothing merg
 
 The status issue lists each item of Rust code, of ten lines or more, that three or more repositories hold word for word. `scripts/copied` finds them. It says where a file of `shared/` would take the place of copies, and nobody has to act on it.
 
+**The daily look.** An agent runs `scripts/attention` once a day, after the central run, with the maintainer's login. It acts only on a line that is new since the last day. The script lists the open issues here, and what the central run doesn't see:
+
+- a security problem that someone reported to us in private
+- each Dependabot alert, also of an npm package. `cargo audit` knows only crates
+- an issue or a pull request of someone else, and a pull request that is open for more than 3 days
+- a workflow whose last run on `main` failed, such as a release
+- the same for marketing-site, which isn't in `repos.json`
+
+A list that it can't read is a line too. It refuses to run in a workflow, because a private report must not reach a public log.
+
 **Rejected.** A second repository that watches this one, which can stop for the same reason. A regular "all is well" message, whose absence nobody notices.
 
 ### 13. Adding a repository

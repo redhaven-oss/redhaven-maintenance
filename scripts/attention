@@ -1,0 +1,66 @@
+#!/usr/bin/env bash
+# Prints one line for each thing that could need attention, in the same order on each run, so that a
+# `diff` with the last output shows what is new. An agent runs it each day with the maintainer's login:
+#   scripts/attention >new && diff last new
+# That login sees what the daily run doesn't: private reports of security problems, and the site. So
+# the output is private. What the daily run found is here as the issues that it wrote.
+set -euo pipefail
+. "$(dirname "$0")/lib"
+
+[ -z "${GITHUB_ACTIONS:-}" ] || fail "This prints private security reports, and the logs of a workflow are public. Put a check for a workflow in scripts/watch."
+now=${NOW:-$(date +%s)}
+
+# The lines that the filter `$3` makes of the list `$2` of the repository `$1`. A list that can't be
+# read, or is longer than a page, is a line too, so that nothing goes missing in silence.
+lines() {
+  local body
+  if ! body=$(gh api "repos/$owner/$1/$2" 2>/dev/null); then
+    echo "unread $1/${2%%\?*}: $(jq -r '.message? // "no answer"' <<<"$body" 2>/dev/null || echo "no answer")"
+    return
+  fi
+  jq -r --arg name "$1" --arg home "$home" --arg maintainer "$(jq -r .maintainer "$config")" --argjson now "$now" \
+    "def days: (\$now - (.created_at | fromdate)) / 86400; $3" <<<"$body"
+  if jq -e 'type == "array" and length == 100' <<<"$body" >/dev/null; then
+    echo "unread $1/${2%%\?*}: more than the first 100"
+  fi
+}
+
+security() {
+  lines "$1" 'security-advisories?per_page=100' '.[] | select(.state == "triage" or .state == "draft")
+    | "SECURITY REPORT \($name) \(.ghsa_id), \(.state), \(.severity // "not rated"): \(.summary)"'
+  lines "$1" 'dependabot/alerts?state=open&per_page=100' '.[]
+    | "alert \($name) \(.security_advisory.severity): \(.dependency.package.name) in \(.dependency.manifest_path), \(.security_advisory.ghsa_id), fixed in \(.security_vulnerability.first_patched_version.identifier // "no version")"'
+}
+work() {
+  # An issue of a bot counts only here, where the daily run writes them. The status issue is a list.
+  lines "$1" 'issues?state=open&per_page=100' '.[] | (.user.type == "Bot") as $bot
+    | if .pull_request then
+        select((.user.login != $maintainer and ($bot | not)) or days > 3)
+        | "pull request \($name)#\(.number) by \(.user.login), \(.comments) comments: \(.title)"
+      elif $bot | not then "issue \($name)#\(.number) by \(.user.login), \(.comments) comments: \(.title)"
+      elif $name != $home then empty
+      elif (.body // "" | contains("<!-- key: status -->")) then
+        (.body | capture("run finished on (?<day>[0-9-]+)").day | select($now - (. + "T00:00:00Z" | fromdate) > 2 * 86400)
+          | "The last daily run finished on \(.)"),
+        (.body | scan("(?m)^- \\*\\*(.*?)\\*\\*") | "status: \(.[0])")
+      else "\(if any(.labels[]; .name == "urgent") then "URGENT" else "issue" end) \($name)#\(.number): \(.title)" end'
+  # The newest finished run of each workflow on main. The address makes each new failure a new line.
+  lines "$1" 'actions/runs?branch=main&status=completed&per_page=100' '[.workflow_runs | group_by(.workflow_id)[] | max_by(.created_at)][]
+    | select(.conclusion | IN("failure", "timed_out", "startup_failure")) | "failed \($name) \(.name): \(.html_url)"'
+}
+
+temp=$(mktemp -d)
+trap 'rm -rf "$temp"' EXIT
+mapfile -t names < <(jq -r '.home, .repos[].name' "$config")
+names+=(marketing-site)
+parts=()
+looks=()
+for part in security work; do
+  for name in "${names[@]}"; do
+    parts+=("$temp/$part-$name")
+    "$part" "$name" >"$temp/$part-$name" &
+    looks+=($!)
+  done
+done
+for look in "${looks[@]}"; do wait "$look"; done
+cat "${parts[@]}"

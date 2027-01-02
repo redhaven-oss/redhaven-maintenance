@@ -784,6 +784,48 @@ PATH="$temp/rating-bin:$PATH" loosenings demo
 is "the status issue lists each pull request with the label" "$(jq -r '"\(.level) \(.key) \(.body | capture("the (?<state>\\w+) pull").state)"' "$FINDINGS")" \
   $'record loosened:demo#2 merged\nrecord loosened:demo#3 open'
 
+# --- scripts/attention ------------------------------------------------------------------------------
+mkdir "$temp/attention-bin"
+# GitHub, where `tenantry` has one of each thing, `sourcery` has nothing, and the rest can't be read.
+cat >"$temp/attention-bin/gh" <<'SH'
+#!/usr/bin/env bash
+bot='"user": {"login": "renovate[bot]", "type": "Bot"}' owner='"user": {"login": "therecluse26", "type": "User"}' other='"user": {"login": "someone", "type": "User"}'
+old='"created_at": "2026-01-01T00:00:00Z", "comments": 0' new='"created_at": "2026-01-09T00:00:00Z", "comments": 1'
+case ${2#repos/redhaven-oss/} in
+  tenantry/security-advisories*) echo '[{"state": "triage", "ghsa_id": "GHSA-1", "severity": null, "summary": "A leak"}, {"state": "published"}, {"state": "closed"}]' ;;
+  tenantry/dependabot*) echo '[{"security_advisory": {"severity": "high", "ghsa_id": "GHSA-2"}, "dependency": {"package": {"name": "ws"}, "manifest_path": "a.json"}, "security_vulnerability": {"first_patched_version": null}}]' ;;
+  tenantry/issues*) echo "[{\"number\": 1, \"title\": \"Help\", $other, $new}, {\"number\": 2, \"title\": \"Dashboard\", $bot, $old},
+    {\"number\": 3, \"title\": \"From outside\", \"pull_request\": {}, $other, $new}, {\"number\": 4, \"title\": \"Fresh\", \"pull_request\": {}, $owner, $new},
+    {\"number\": 5, \"title\": \"Fresh too\", \"pull_request\": {}, $bot, $new}, {\"number\": 6, \"title\": \"Stuck\", \"pull_request\": {}, $bot, $old}]" ;;
+  tenantry/actions*) echo '{"workflow_runs": [{"workflow_id": 1, "name": "Tests", "created_at": "2026-01-02", "conclusion": "success"}, {"workflow_id": 1, "name": "Tests", "created_at": "2026-01-01", "conclusion": "failure"},
+    {"workflow_id": 2, "name": "Release", "created_at": "2026-01-02", "conclusion": "failure", "html_url": "address"}]}' ;;
+  redhaven-maintenance/issues*) echo "[{\"number\": 7, \"title\": \"Urgent: follow runbook 1\", \"labels\": [{\"name\": \"urgent\"}], $bot, $new}, {\"number\": 8, \"title\": \"A break\", \"labels\": [], $bot, $new},
+    {\"number\": 9, \"title\": \"Status\", \"labels\": [], \"body\": \"The last central run finished on ${DAY:-2026-01-09}.\\n\\n- **a crate** Old\\n<!-- key: status -->\", $bot, $old}]" ;;
+  sourcery/issues*) jq -nc "[range(${ISSUES:-0}) | {number: ., title: \"One\", $bot}]" ;;
+  sourcery/actions* | redhaven-maintenance/actions*) echo '{"workflow_runs": []}' ;;
+  sourcery/* | redhaven-maintenance/*) echo '[]' ;;
+  *) echo '{"message": "Not Found"}' && exit 1 ;;
+esac
+SH
+chmod +x "$temp/attention-bin/gh"
+looked() { env -u GITHUB_ACTIONS PATH="$temp/attention-bin:$PATH" NOW="$(date -d 2026-01-10T00:00:00Z +%s)" "$@" "$root/scripts/attention"; }
+is "a look names each thing that could need attention" "$(looked | grep -v '^unread')" "SECURITY REPORT tenantry GHSA-1, triage, not rated: A leak
+alert tenantry high: ws in a.json, GHSA-2, fixed in no version
+URGENT redhaven-maintenance#7: Urgent: follow runbook 1
+issue redhaven-maintenance#8: A break
+status: a crate
+issue tenantry#1 by someone, 1 comments: Help
+pull request tenantry#3 by someone, 1 comments: From outside
+pull request tenantry#6 by renovate[bot], 0 comments: Stuck
+failed tenantry Release: address"
+is "it says what it can't read" "$(looked | grep '^unread marketing-site')" "unread marketing-site/security-advisories: Not Found
+unread marketing-site/dependabot/alerts: Not Found
+unread marketing-site/issues: Not Found
+unread marketing-site/actions/runs: Not Found"
+is "it says when a list goes on" "$(looked ISSUES=100 | grep sourcery)" "unread sourcery/issues: more than the first 100"
+is "it says when the daily run stopped" "$(looked DAY=2026-01-07 | grep '^The last')" "The last daily run finished on 2026-01-07"
+rejects "a look in a workflow, whose logs are public" "scripts/watch" looked GITHUB_ACTIONS=true
+
 # --- scripts/permission-check, and its issue --------------------------------------------------------
 into=$temp/clones/demo
 mkdir -p "$into"
