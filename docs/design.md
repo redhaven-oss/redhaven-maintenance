@@ -83,6 +83,8 @@ Without `ignorePresets`, Renovate skips `examples/`. `"ignorePaths": []` doesn't
 
 **This changed on 2 January 2027.** It was once a week, and its first Monday brought nothing. Our own script had moved each repository to laravel-rust 0.7.0 the day before. Cargo then finds no version that is 3 days old, and updates nothing. Renovate says so only in its log. Two days that are 3 days apart can't both fail because of one release, and the watch list of decision 12 finds a repository without such an update.
 
+**The oldest MySQL** of tenantry's tests stays at 8.4, by a rule in `default.json`. Its tests also run on the newest MySQL, which Renovate raises. Each version is there for its own users: MySQL 9.6 moved the function `SHA1` out of the server, and Tenantry 0.17.1 failed from there on.
+
 ### 3. Dependency graph
 
 **Decision.** A script builds it from `cargo metadata --no-deps` for each `Cargo.toml`, on every run. A copy without versions is committed for people to read. The bot never reads that copy.
