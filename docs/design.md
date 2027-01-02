@@ -287,6 +287,7 @@ While an urgent issue is open, the `age` check fails everywhere, so nothing merg
 - a rule of a repository isn't the one that `scripts/setup-repo` makes, which `scripts/setup-repo --check` compares. The bot's work there goes on. GitHub hides who can bypass a rule from the App, because the App can't change rules. So only the maintainer's login compares the bypasses
 - `cargo test` of a Rust repository doesn't run the crate `readme/`, which compiles the Rust examples of its READMEs
 - `scripts/check` of a Rust repository doesn't run `scripts/readme-names` or `scripts/workflow-limits`
+- a file of `scripts/` of a Rust repository has a `curl` or a `docker` command that downloads without a retry. One bad answer of a server then fails a job, as one of Docker Hub did in secret-loader
 
 The status issue lists each item of Rust code, of ten lines or more, that three or more repositories hold word for word. `scripts/copied` finds them. It says where a file of `shared/` would take the place of copies, and nobody has to act on it.
 
