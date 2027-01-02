@@ -38,6 +38,14 @@
       "groupName": "Spatie"
     },
     {
+      "description": "tenantry tests the oldest MySQL with support beside the newest. Raise this one by hand when MySQL 8.4 loses its support, in April 2032.",
+      "matchManagers": ["github-actions"],
+      "matchRepositories": ["redhaven-oss/tenantry"],
+      "matchPackageNames": ["mysql"],
+      "matchCurrentValue": "8.4",
+      "enabled": false
+    },
+    {
       "description": "Actions change once a month, in one pull request.",
       "matchManagers": ["github-actions"],
       "groupName": "GitHub Actions",
