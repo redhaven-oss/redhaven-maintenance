@@ -123,8 +123,9 @@ item=$(jq -c --arg name "$name" 'select(.mode == "upgrade") | .items[] | select(
 result=$out/$name.json
 if [ -n "$item" ] && [ -f "$result" ] && [ "$(jq -r .status "$result")" = passed ] && [ "$(jq -r .tested <<<"$item")" = false ]; then
   version=$(jq -r .version <<<"$item")
-  branch=maintenance/laravel-rust-$version
-  what="laravel-rust $version"
+  kind=$(jq -r .kind <<<"$item")
+  branch=maintenance/$kind-$version
+  what="$kind $version"
   # Another commit on main since the build makes the result old. The next run builds again.
   if [ "$(git -C "$into" rev-parse origin/main)" = "$(jq -r .main "$result")" ]; then
     git -C "$into" read-tree --reset origin/main
@@ -138,6 +139,10 @@ if [ -n "$item" ] && [ -f "$result" ] && [ "$(jq -r .status "$result")" = passed
         echo "**Merging this publishes:** $(jq -r '.releases | to_entries | map("`\(.key)` \(.value)") | join(", ")' "$result")."
       else
         echo "**Merging this publishes nothing.**"
+      fi
+      if [ "$kind" != laravel-rust ]; then
+        echo
+        echo "The maintainer merges this, because only a move to a new framework merges by itself."
       fi
       echo
       if [ "$draft" = true ]; then
@@ -153,7 +158,8 @@ if [ -n "$item" ] && [ -f "$result" ] && [ "$(jq -r .status "$result")" = passed
         git -C "$into" diff --cached --numstat origin/main -- '*.rs' '*.md' | awk -F'\t' '{ print ($3 ~ /(^|\/)tests?\// ? 0 : 1) "\t- `" $3 "` (+" $1 ", -" $2 ")" }' | sort | cut -f2
         echo
       fi
-      notes=$("$root/scripts/notes" "$(jq -r .from <<<"$item")" "$version" --behavioral)
+      notes=''
+      if [ "$kind" = laravel-rust ]; then notes=$("$root/scripts/notes" "$(jq -r .from <<<"$item")" "$version" --behavioral); fi
       if [ -n "$notes" ]; then
         echo "## Changes in behavior that no build shows"
         echo
@@ -164,7 +170,7 @@ if [ -n "$item" ] && [ -f "$result" ] && [ "$(jq -r .status "$result")" = passed
       fi
       # 0.5 of 0.5.0. A sentence such as "takes 0.4 and 0.5" is beyond the script that made this.
       old=$(jq -r .from <<<"$item" | cut -d. -f1,2)
-      stale=$(git -C "$into" grep --cached -nE "laravel-rust.*\b${old/./\\.}\b" -- '*.md' ':!*CHANGELOG.md' ':!*ROADMAP.md' | cut -d: -f1,2 || true)
+      stale=$(git -C "$into" grep --cached -nE "$kind.*\b${old/./\\.}\b" -- '*.md' ':!*CHANGELOG.md' ':!*ROADMAP.md' | cut -d: -f1,2 || true)
       if [ "$old" != "$(cut -d. -f1,2 <<<"$version")" ] && [ -n "$stale" ]; then
         echo "## Text that still names $old"
         echo
@@ -180,11 +186,12 @@ if [ -n "$item" ] && [ -f "$result" ] && [ "$(jq -r .status "$result")" = passed
   fi
 fi
 
-# An upgrade merges by itself when its checks pass, which publishes our crates. Renovate asks for that
-# on its own. The answer of `age` changes with the days, and a new text runs it again.
+# A move to a new framework merges by itself when its checks pass, which publishes our crates. A move to
+# a new crate of ours alone waits for the maintainer. Renovate asks for its merges on its own. The answer
+# of `age` changes with the days, and a new text runs it again.
 while IFS=$'\t' read -r number head branch; do
   [ -n "$number" ] || continue
-  if [[ "$branch" == maintenance/* ]]; then
+  if [[ "$branch" == maintenance/laravel-rust-* ]]; then
     gh pr merge "$number" --repo "$owner/$name" --squash --auto || echo "::warning::$name#$number can't merge by itself."
   fi
   # Renovate leaves a branch with a repair alone, also when it conflicts with main, until its box is ticked.
@@ -204,8 +211,8 @@ done < <(gh api "$repo/pulls?state=open&per_page=100" --jq '.[] | select(.draft 
 
 # The branches of upgrades that nobody needs now. Without a plan for this repository, nobody knows.
 if ! jq -e --arg name "$name" '.ready | index($name)' "$plan" >/dev/null; then exit 0; fi
-wanted=$(jq -r 'if . == null then "" elif .kind == "canary" then "" else "maintenance/laravel-rust-\(.version)" end' <<<"${item:-null}")
-for branch in $(git -C "$into" for-each-ref --format='%(refname:lstrip=3)' 'refs/remotes/origin/maintenance/laravel-rust-*'); do
+wanted=$(jq -r 'if . == null then "" elif .kind == "canary" then "" else "maintenance/\(.kind)-\(.version)" end' <<<"${item:-null}")
+for branch in $(git -C "$into" for-each-ref --format='%(refname:lstrip=3)' 'refs/remotes/origin/maintenance/laravel-rust-*' 'refs/remotes/origin/maintenance/redhaven-*'); do
   if [ "$branch" = "$wanted" ]; then continue; fi
   # The next version starts from this branch, so it stays until that one has a pull request.
   if [ -n "$wanted" ] && [ "${branch%-*}" = "${wanted%-*}" ] && [ -z "$(pull_of "$wanted")" ]; then continue; fi

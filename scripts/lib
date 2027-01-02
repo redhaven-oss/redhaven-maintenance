@@ -16,9 +16,17 @@ repos() { jq -r --arg kind "$1" '.repos[] | select(.kind == $kind) | .name' "$co
 
 kind_of() { jq -er --arg name "$1" '.repos[] | select(.name == $name) | .kind' "$config"; }
 
+# The crates of other repositories of ours that the manifests of the clone `$1` name by version.
+# Tenantry comes before its contract, because a move of Tenantry takes the contract along.
+ours_in() {
+  local packages
+  packages=$(cargo metadata --no-deps --format-version 1 --manifest-path "$1/Cargo.toml" | jq -r '.packages[].name')
+  git -C "$1" grep -hoE '^redhaven-[a-z-]+ = ("|\{ version = )' -- '*Cargo.toml' | cut -d' ' -f1 | sort -ru | grep -vxF "$packages" || true
+}
+
 # What an item of `scripts/plan` moves to, for a sentence.
 what_of() {
-  jq -r --arg owner "$owner" 'if .kind == "repair" then "\"\(.title)\" (\($owner)/\(.repo)#\(.number))" else "laravel-rust \(.version)" end' <<<"$1"
+  jq -r --arg owner "$owner" 'if .kind == "repair" then "\"\(.title)\" (\($owner)/\(.repo)#\(.number))" elif .kind == "canary" then "laravel-rust \(.version)" else "\(.kind) \(.version)" end' <<<"$1"
 }
 
 # The files that a repository owns, one on each line.

@@ -24,7 +24,7 @@ Two limits come before everything below:
                     this repository (public)
   daily:  central run ──► read repos, crates.io ──► issues, pull requests ──► check in with the outside monitor
                 │
-                ├─ new framework release ─► upgrade each repo in graph order
+                ├─ new framework release, or a new crate of ours ─► upgrade each repo in graph order
                 │                              └─ our code fails twice ─► model ─► patch check ─► pull request
                 └─ else, framework branch moved ─► canary (recorded only)
 
@@ -149,6 +149,10 @@ Without `ignorePresets`, Renovate skips `examples/`. `"ignorePaths": []` doesn't
 
 The five adapters share a lock file, so they move together.
 
+**Our own crates.** The run also looks for a newer version of each crate of ours that another repository uses, such as Tenantry, and moves that repository in a pull request of its own. It changes the manifests, the READMEs and the lock files, and no crate is released. A repository has one move at a time, and the framework comes first, because its move takes our crates along. The maintainer merges these, because decision 8 names only the move to a new framework.
+
+**This changed on 2 January 2027.** Our crates moved only together with the framework. Tenantry 0.17.2 works on MySQL 26.10, and the four repositories that test with Tenantry stayed on 0.16 and 0.17.0, so their tests failed there.
+
 **`=` pins.** If one blocks an upgrade, the bot opens an issue and stops there.
 
 **Changes that compile.** 0.5.0 can apply a write twice after a lost connection, and no build shows that. A script copies the framework's "Behavioral changes" notes for the version into each upgrade pull request.
@@ -161,7 +165,7 @@ The five adapters share a lock file, so they move together.
 
 | | |
 | --- | --- |
-| **Trigger** | Our own package fails to build, lint or test on a new framework, or in a pull request of Renovate, and fails again on a rerun. Or only the CI of that pull request fails, such as its job for semver |
+| **Trigger** | Our own package fails to build, lint or test on a new framework, on a new crate of ours, or in a pull request of Renovate, and fails again on a rerun. Or only the CI of that pull request fails, such as its job for semver |
 | **Never for** | Canary failures, outside crates, drift, evidence-kit |
 | **Limits** | Two tries for each repository and release, or for each change of Renovate. Each has 60 minutes, and a limit of turns (subscription) or $5 (API) |
 | **Reads** | The repository, the error, the framework's upgrade notes for that version |
@@ -170,7 +174,7 @@ The five adapters share a lock file, so they move together.
 
 If the subscription's allowance runs out, the try doesn't count, and the bot tries again the next day. It never changes to the API by itself, because that could cost money. After two failed tries, an issue shows what was tried.
 
-**Where the patch goes.** For the framework, into the bot's own pull request. For an update of Renovate, onto Renovate's own branch, so the pull request then merges by the rules of decision 8.
+**Where the patch goes.** For the framework and our own crates, into the bot's own pull request. For an update of Renovate, onto Renovate's own branch, so the pull request then merges by the rules of decision 8.
 
 **What only CI runs.** The daily run knows `scripts/check` and no other job, because each repository has its own. When `scripts/check` passes and the CI of the pull request fails, the model gets the end of each failed job's log. CI judges its patch after the push.
 

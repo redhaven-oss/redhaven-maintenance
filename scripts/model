@@ -51,6 +51,7 @@ if [ "$(jq -r .kind <<<"$item")" = laravel-rust ]; then
   notes=$("$root/scripts/notes" "$(jq -r .from <<<"$item")" "$version")
 else
   now="This branch updates packages of other people: \"$(jq -r .title <<<"$item")\"."
+  if [ "$(jq -r .kind <<<"$item")" != repair ]; then now="This repository now uses $(what_of "$item"), a crate of another repository of ours."; fi
   notes=$(git -C "$tree" diff origin/main HEAD -- '*Cargo.toml' '*Cargo.lock' rust-toolchain.toml | grep '^[+-]' | head -c 20000 || true)
 fi
 prompt=$(

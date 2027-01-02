@@ -2,12 +2,12 @@
 
 Keeps the repositories of [redhaven-oss](https://github.com/redhaven-oss) up to date, without their maintainer where that is safe. [`docs/design.md`](docs/design.md) says what it does and why.
 
-- **Each day,** [the workflow Daily](.github/workflows/daily.yml) looks for a new `laravel-rust`, moves each repository to it in the order in which they depend on each other, tests them together, and opens the pull requests. When our own code fails on it, or on an update of Renovate, Claude gets two tries to fix it.
+- **Each day,** [the workflow Daily](.github/workflows/daily.yml) looks for a new `laravel-rust`, moves each repository to it in the order in which they depend on each other, tests them together, and opens the pull requests. It does the same for a new version of our own crates, such as Tenantry. When our own code fails on one of them, or on an update of Renovate, Claude gets two tries to fix it.
 - **Renovate** updates everything else, by [`default.json`](default.json) and [`node.json`](node.json).
 - **An issue here** says what needs the maintainer. An urgent one names a [runbook](docs/runbooks.md). The issue "Status of the maintenance" lists what needs nobody.
 - **If the daily run stops,** Healthchecks.io writes an email.
 
-These merge by themselves when every check passes, with the repairs that Claude made to our code: a move to a new `laravel-rust`, which also publishes our crates, and new versions of other people's packages, of Rust, of Actions and of database images. So do the copies of `shared/`. The maintainer merges the rest: their own releases, a repair of a file that holds rules, and a breaking version of a crate whose types are in our public API.
+These merge by themselves when every check passes, with the repairs that Claude made to our code: a move to a new `laravel-rust`, which also publishes our crates, and new versions of other people's packages, of Rust, of Actions and of database images. So do the copies of `shared/`. The maintainer merges the rest: their own releases, a move to a new version of our own crates alone, a repair of a file that holds rules, and a breaking version of a crate whose types are in our public API.
 
 | Path | What it holds |
 | --- | --- |
