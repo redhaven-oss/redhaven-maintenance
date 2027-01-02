@@ -1,4 +1,5 @@
 {
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "description": "`ignorePaths` names the files that the Red Haven repositories share. Renovate raises their versions in redhaven-oss/redhaven-maintenance, and its daily run copies them here.",
   "extends": ["github>redhaven-oss/redhaven-maintenance"]
 }
