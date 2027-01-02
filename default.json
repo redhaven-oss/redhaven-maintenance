@@ -9,7 +9,7 @@
   "internalChecksFilter": "strict",
   "platformAutomerge": true,
   "vulnerabilityAlerts": { "minimumReleaseAge": null, "automerge": true },
-  "lockFileMaintenance": { "enabled": true, "schedule": ["before 6am on monday"] },
+  "lockFileMaintenance": { "enabled": true, "schedule": ["before 6am on monday", "before 6am on thursday"] },
   "cargo": { "rangeStrategy": "replace" },
   "packageRules": [
     {
