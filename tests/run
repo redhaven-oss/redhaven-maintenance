@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Tests the scripts that decide something: `tests/run`. It needs no token, and reaches crates.io only
-# for the age of versions. Each test prints one line, and the first failure stops the run.
+# for versions and their age. Each test prints one line, and the first failure stops the run.
 set -euo pipefail
 . "$(dirname "$0")/../scripts/lib"
 temp=$(mktemp -d)
@@ -674,6 +674,39 @@ is "a new framework moves its log layers in the README" "$(<"$moved/README.md")"
   $'It needs `laravel-rust` 0.7.\n\nlaravel-rust = "0.7"\nopentelemetry_sdk = { version = "0.33", features = ["logs"] }\ntracing-subscriber = "0.3"\nserde = "0.9"'
 is "and in the manifest, unless its line is right" "$(tail -n 2 "$moved/Cargo.toml")" $'opentelemetry_sdk = "0.33"\ntracing-subscriber = "0.3.19"'
 
+# --- scripts/upgrade: a new crate of ours ------------------------------------------------------------
+# A crate that tests with one of ours, and an example beside it that doesn't.
+ours=$temp/upgrade/ours-moves
+mkdir -p "$ours/src" "$ours/example/src"
+: >"$ours/src/lib.rs"
+: >"$ours/example/src/lib.rs"
+printf '[package]\nname = "redhaven-demo-of-the-tests"\nversion = "0.1.0"\nedition = "2024"\n\n[workspace]\nexclude = ["example"]\n\n[dev-dependencies]\nredhaven-tenantry-host = "0.16"\n' >"$ours/Cargo.toml"
+printf '[package]\nname = "example"\nversion = "0.1.0"\nedition = "2024"\n\n[workspace]\n' >"$ours/example/Cargo.toml"
+printf 'redhaven-tenantry-host = "0.16"\n' >"$ours/README.md"
+git init --quiet "$ours"
+(cd "$ours" && cargo generate-lockfile --quiet && cargo generate-lockfile --quiet --manifest-path example/Cargo.toml && git add -A && git commit --quiet -m main)
+# What a move to the version `$1` changes, and its result.
+ours_to() {
+  rm -rf "$temp/upgrade/to" "$temp/upgrade/to.out"
+  jq -n --arg version "$1" '{id: "ours-moves", repo: "ours-moves", kind: "redhaven-tenantry-host", $version}' >"$temp/upgrade/ours.json"
+  PREPARE=1 CLONE_FROM=$temp/upgrade "$root/scripts/upgrade" "$temp/upgrade/ours.json" "$temp/upgrade/to" "$temp/upgrade/to.out" >/dev/null 2>&1 || fail "The move to a crate of ours stops."
+  jq -r '"\(.status) \(.branch) \(.releases) \(.draft)"' "$temp/upgrade/to.out/ours-moves.json"
+  grep '^[+-][a-z]' "$temp/upgrade/to.out/ours-moves.diff"
+}
+is "a new line of a crate of ours moves the manifest, the README and the lock file, and releases nothing" "$(ours_to 0.17.0 | grep -v checksum)" \
+  'passed maintenance/redhaven-tenantry-host-0.17.0 {} false
+-version = "0.16.0"
++version = "0.17.0"
+-redhaven-tenantry-host = "0.16"
++redhaven-tenantry-host = "0.17"
+-redhaven-tenantry-host = "0.16"
++redhaven-tenantry-host = "0.17"'
+(cd "$ours" && cp "$temp"/upgrade/to/ours-moves/src/Cargo.{toml,lock} . && git commit --quiet -am line)
+is "a patch release of it moves only the lock file" "$(ours_to 0.17.1 | grep -v checksum)" \
+  'passed maintenance/redhaven-tenantry-host-0.17.1 {} false
+-version = "0.17.0"
++version = "0.17.1"'
+
 # --- scripts/plan and scripts/open: a repair ---------------------------------------------------------
 # The demo stands in for a repository on GitHub, with one pull request of Renovate that fails.
 (cd "$old" && git checkout --quiet . && git checkout --quiet main && git reset --quiet --hard "$(git rev-parse 'main^{/bad}')")
@@ -738,6 +771,35 @@ conflict=$(cd "$old" && git checkout --quiet -B clash "$now" && echo theirs >new
 : >"$hub/sent"; hubbed CHECKS=success BODY='- [ ] <!-- rebase-check -->x' PULLS=$'7\t'"$conflict"$'\trenovate/rust' "$root/scripts/open" demo "$hub/later.json" "$hub/out" >/dev/null
 [[ "$(cat "$hub/sent")" == *"- [x] <!-- rebase-check -->x"* ]] || fail "Renovate isn't told to start a repair again that conflicts with main."
 [[ "$(merged failure renovate/rust)" == *"PATCH repos/o/demo/pulls/7 "*"daily run 1"* ]] || fail "The age check doesn't run again."
+
+# --- scripts/plan and scripts/open: a new crate of ours ------------------------------------------------
+# The crate of the test above stands in for the repository. Its lock file has 0.17.0 or 0.17.1.
+host=$(newest_of redhaven-tenantry-host)
+jq '.repos = [{name: "ours-moves", kind: "rust"}]' "$hub/repos.json" >"$hub/ours.json"
+jq '.repos[0].kind = "node"' "$hub/ours.json" >"$hub/ours-open.json" # No shared files.
+git config --global url."$ours".insteadOf "https://x-access-token:t@github.com/o/ours-moves"
+git clone --quiet "$ours" "$hub/clones/ours-moves"
+ours_planned() { hubbed REPOS_JSON="$hub/ours.json" CHECKS='' READY=ours-moves FRAMEWORK="$1" "$root/scripts/plan" "$hub/clones" <(echo '{"tries": {}}'); }
+ours_planned 0.5.0 >"$hub/ours-plan.json"
+is "a new version of a crate of ours is a move of its own" "$(jq -c '[.mode, (.items[] | .id, .kind, .version, .from, .tested)]' "$hub/ours-plan.json")" \
+  "[\"upgrade\",\"ours-moves\",\"redhaven-tenantry-host\",\"$host\",\"0.17.0\",false]"
+cp "$hub/clones/ours-moves/Cargo.lock" "$hub/ours.lock"
+printf '\n[[package]]\nname = "laravel-rust"\nversion = "0.4.0"\n' >>"$hub/clones/ours-moves/Cargo.lock"
+is "a new framework comes before it" "$(ours_planned 0.5.0 | jq -r '.items[] | "\(.kind) \(.version)"')" "laravel-rust 0.5.0"
+sed "s/0\.17\.0/$host/" "$hub/ours.lock" >"$hub/clones/ours-moves/Cargo.lock"
+is "the newest version needs no move" "$(ours_planned 0.5.0 | jq -r .mode)" canary
+
+ours_to "$host" >/dev/null
+cp "$temp/upgrade/to.out/ours-moves."* "$hub/out/"
+ours_opened() { : >"$hub/sent"; hubbed REPOS_JSON="$hub/ours-open.json" CHECKS=success PULLS="${1:-}" "$root/scripts/open" ours-moves "$hub/ours-plan.json" "$hub/out" >/dev/null && cat "$hub/sent"; }
+sent=$(ours_opened)
+[[ "$sent" == *"repos/o/ours-moves/pulls "*"title=Move to redhaven-tenantry-host $host"*"Merging this publishes nothing."*"The maintainer merges this"*"draft=false"* ]] || fail "The move to a crate of ours gets another pull request:"$'\n'"$sent"
+is "its pull request has only the versions" "$(git -C "$ours" diff --name-only main "maintenance/redhaven-tenantry-host-$host")" Cargo.lock
+is "and waits for the maintainer" "$(ours_opened $'7\tmain\tmaintenance/redhaven-tenantry-host-'"$host" | grep -c 'pr merge' || true)" 0
+git -C "$ours" branch --quiet maintenance/redhaven-tenantry-host-0.16.9 main
+jq '.items = []' "$hub/ours-plan.json" >"$hub/none.json" && mv "$hub/none.json" "$hub/ours-plan.json"
+ours_opened >/dev/null
+is "a move that nobody needs now goes" "$(git -C "$ours" branch --list 'maintenance/*')" ""
 
 # --- scripts/merge -----------------------------------------------------------------------------------
 mkdir -p "$hub/merge"

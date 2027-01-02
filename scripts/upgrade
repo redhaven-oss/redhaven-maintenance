@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Moves one repository to another framework, or takes a pull request of Renovate, and tests it:
+# Moves one repository to another framework or to a new version of a crate of ours, or takes a pull
+# request of Renovate, and tests it:
 #   scripts/upgrade item.json work out [model.diff]
 # `item.json` is an item of `scripts/plan`. `work` holds the checkouts, and `out` gets `<id>.json`,
 # `<id>.diff` and `<id>.log`. With `PREPARE=1`, it makes the change and tests nothing. A later repository tests with the crates of an earlier one that
@@ -100,42 +101,48 @@ else
       jq -r '.packages[] | [.name, .manifest_path, .version] | @tsv')
   fi
 
+  moves=laravel-rust
   crates=$(jq -r '.framework.crates[]' "$config")
+  if [[ $kind == redhaven-* ]]; then
+    moves=$kind
+    crates=$kind
+  fi
   if pinned=$(git grep -nE "^($(paste -sd '|' <<<"$crates")) = (\{.*version = )?\"=" -- '*Cargo.toml'); then
-    result blocked "A requirement with \`=\` holds the framework back, and no script changes one: $pinned"
+    result blocked "A requirement with \`=\` holds $moves back, and no script changes one: $pinned"
   fi
 
-  # A new line of versions, such as 0.6 after 0.5, changes the requirements. That breaks each crate
-  # that has the framework in its public API: an application on the old line would build two
+  # A new line of versions, such as 0.6 after 0.5, changes the requirements. For the framework, that
+  # breaks each crate that has it in its public API: an application on the old line would build two
   # frameworks. A patch release changes only the lock files.
-  before=$(for lock in $(locks); do locked laravel-rust "$lock"; done | sort -V | sed -n 1p)
+  before=$(for lock in $(locks); do locked "$moves" "$lock"; done | sort -V | sed -n 1p)
   if [ "$(line "$before")" != "$(line "$version")" ]; then
     for crate in $crates; do require "$crate" "$(line "$version")"; done
   fi
-  # An application gives the framework layers of `tracing`, so these crates move with it. Renovate
-  # leaves them alone.
-  while read -r crate want; do
-    if [ -n "$crate" ]; then require "$crate" "$(line "$want")"; fi
-  done < <(versions_of laravel-rust | jq -r --arg version "$version" 'select(.vers == $version) | .deps[]
-    | select(.kind == "normal" and (.name | test("^(tracing|opentelemetry)"))) | "\(.name) \(.req | ltrimstr("^"))"')
+  if [ "$moves" = laravel-rust ]; then
+    # An application gives the framework layers of `tracing`, so these crates move with it. Renovate
+    # leaves them alone.
+    while read -r crate want; do
+      if [ -n "$crate" ]; then require "$crate" "$(line "$want")"; fi
+    done < <(versions_of laravel-rust | jq -r --arg version "$version" 'select(.vers == $version) | .deps[]
+      | select(.kind == "normal" and (.name | test("^(tracing|opentelemetry)"))) | "\(.name) \(.req | ltrimstr("^"))"')
 
-  # The crates of the other repositories: the version that this run made, or else the newest one.
-  packages=$(cargo metadata --no-deps --format-version 1 | jq -r '.packages[].name')
-  others=$(find "$out" -name '*.json' ! -name "$id.json" -exec cat {} + | jq -sc '[.[] | select(.status == "passed" and .releases != {})]')
-  for crate in $(git grep -hoE '^redhaven-[a-z-]+ = ("|\{ version = )' -- '*Cargo.toml' | cut -d' ' -f1 | sort -u); do
-    if grep -qxF "$crate" <<<"$packages"; then continue; fi
-    made=$(jq -r --arg crate "$crate" 'first(.[].releases[$crate] // empty)' <<<"$others")
-    want=${made:-$(newest_of "$crate")}
-    have=$(locked "$crate" Cargo.lock | sed -n 1p)
-    if [ -n "$want" ] && [ "$(line "$have")" != "$(line "$want")" ]; then require "$crate" "$(line "$want")"; fi
-    if [ -n "$made" ]; then draft=true; fi
-  done
-  if [ "$draft" = true ]; then
-    # All crates of the other repository, because a crate with a new version can need its neighbours.
-    for other in $(jq -r '.[].repo' <<<"$others"); do
-      cargo metadata --no-deps --format-version 1 --manifest-path "$work/$other/src/Cargo.toml" |
-        jq -r '.packages[] | select(.publish != []) | "\(.name) = { path = \"\(.manifest_path | rtrimstr("/Cargo.toml"))\" }"'
-    done >>"$patches"
+    # The crates of the other repositories: the version that this run made, or else the newest one.
+    ours=$(ours_in .)
+    others=$(find "$out" -name '*.json' ! -name "$id.json" -exec cat {} + | jq -sc '[.[] | select(.status == "passed" and .releases != {})]')
+    for crate in $ours; do
+      made=$(jq -r --arg crate "$crate" 'first(.[].releases[$crate] // empty)' <<<"$others")
+      want=${made:-$(newest_of "$crate")}
+      have=$(locked "$crate" Cargo.lock | sed -n 1p)
+      if [ -n "$want" ] && [ "$(line "$have")" != "$(line "$want")" ]; then require "$crate" "$(line "$want")"; fi
+      if [ -n "$made" ]; then draft=true; fi
+    done
+    if [ "$draft" = true ]; then
+      # All crates of the other repository, because a crate with a new version can need its neighbours.
+      for other in $(jq -r '.[].repo' <<<"$others"); do
+        cargo metadata --no-deps --format-version 1 --manifest-path "$work/$other/src/Cargo.toml" |
+          jq -r '.packages[] | select(.publish != []) | "\(.name) = { path = \"\(.manifest_path | rtrimstr("/Cargo.toml"))\" }"'
+      done >>"$patches"
+    fi
   fi
 
   # The next breaking version of each crate that uses the framework, and of each crate that shares
@@ -204,10 +211,11 @@ The changes since $old. Migrations: none.
     move_lock() {
       local now spatie
       cargo metadata --format-version 1 "${at[@]}" >/dev/null || return 1
-      now=$(locked laravel-rust "$lock" | sed -n 1p)
-      if [ "$now" != "$version" ]; then
-        cargo update "${at[@]}" "laravel-rust@$now" --precise "$version" || return 1
+      now=$(locked "$moves" "$lock" | sed -n 1p)
+      if [ -n "$now" ] && [ "$now" != "$version" ]; then
+        cargo update "${at[@]}" "$moves@$now" --precise "$version" || return 1
       fi
+      [ "$moves" = laravel-rust ] || return 0
       spatie=$(grep -oE '^name = "spatie-[^"]+' "$lock" | cut -d'"' -f2 | sort -u || true)
       if [ -n "$spatie" ]; then xargs cargo update "${at[@]}" <<<"$spatie" || return 1; fi
     }
@@ -219,11 +227,11 @@ The changes since $old. Migrations: none.
       done
       result blocked "Cargo finds no versions that fit together for $lock: $error"
     fi
-    old=$(locked laravel-rust "$lock" | grep -vxF "$version" | sed -n 1p || true)
+    old=$(locked "$moves" "$lock" | grep -vxF "$version" | sed -n 1p || true)
     if [ -n "$old" ]; then
-      users=$(cargo tree "${at[@]}" --target all --edges all --invert "laravel-rust@$old" --depth 1 --prefix none 2>/dev/null |
+      users=$(cargo tree "${at[@]}" --target all --edges all --invert "$moves@$old" --depth 1 --prefix none 2>/dev/null |
         sed 1d | cut -d' ' -f1,2 | sort -u | paste -sd ',')
-      result outside "$users still needs laravel-rust $old, beside $version, in $lock."
+      result outside "$users still needs $moves $old, beside $version, in $lock."
     fi
     # A patch that this lock file doesn't use leaves a note, which means nothing without the patch.
     perl -0pi -e 's/\n\[\[patch\.unused\]\].*\z//s' "$lock"

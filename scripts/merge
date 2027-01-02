@@ -103,7 +103,7 @@ def bot(git, folder, name, branch, base, head):
             yield "It isn't what `shared/` holds now. The next run brings it up to date."
         git("reset", "--quiet", "--hard")
     else:
-        yield "It merges by itself."
+        yield "It merges by itself, or waits for the owner."
 
 
 def main():

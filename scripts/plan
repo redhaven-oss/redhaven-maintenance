@@ -1,12 +1,13 @@
 #!/usr/bin/env bash
 # Decides what the rest of a central run does, from the clones in `$1` and the state of the status
 # issue in the file `$2`. Prints `{"mode": ..., "items": [...], "branch": ...}`. The mode is:
-#   upgrade  a repository needs a newer framework, or an update of Renovate fails its checks
+#   upgrade  a repository needs a newer framework or a newer crate of ours, or an update of Renovate
+#            fails its checks
 #   canary   the framework's branch changed since the last canary
 #   none     neither
 # `READY` names the repositories that have joined, and the others get no item. An item is a repository
-# and the framework to move it to, or a pull request of Renovate to repair, whose `id` names both. They
-# come in the order of the graph.
+# and the crate to move it to, or a pull request of Renovate to repair, whose `id` names both. They come
+# in the order of the graph.
 set -euo pipefail
 . "$(dirname "$0")/lib"
 
@@ -16,10 +17,10 @@ ready=${READY-$(repos rust)}
 newest=${FRAMEWORK:-$(newest_of laravel-rust)}
 items='[]'
 
-# The version of the framework in each lock file of a repository, the oldest first.
+# The version of the crate `$2` in each lock file of the repository `$1`, the oldest first.
 locked() {
   git -C "$clones/$1" ls-files '*Cargo.lock' | while read -r lock; do
-    grep -A1 '^name = "laravel-rust"$' "$clones/$1/$lock" | sed -nE 's/^version = "(.*)"$/\1/p' || true
+    grep -A1 "^name = \"$2\"\$" "$clones/$1/$lock" | sed -nE 's/^version = "(.*)"$/\1/p' || true
   done | sort -V
 }
 # What the jobs of CI that failed on the commit `$2` of the repository `$1` said last. Nothing for a
@@ -44,20 +45,30 @@ add() {
 order=$("$root/scripts/graph" "$clones" order)
 for name in $order; do
   grep -qxF "$name" <<<"$ready" || continue
-  oldest=$(locked "$name" | sed -n 1p)
-  if [ -n "$oldest" ] && [ "$oldest" != "$newest" ] && [ "$(printf '%s\n' "$oldest" "$newest" | sort -V | tail -n 1)" = "$newest" ]; then
+  # One move at a time. The framework comes first, because its move takes our own crates along.
+  ours=$(ours_in "$clones/$name")
+  for crate in laravel-rust $ours; do
+    oldest=$(locked "$name" "$crate" | sed -n 1p)
+    want=$newest
+    why="Its checks say why, or it changes a file of rules, which needs your approval."
+    if [ "$crate" != laravel-rust ]; then
+      want=$(newest_of "$crate")
+      why="It is yours to merge, once its checks pass."
+    fi
+    if [ -z "$oldest" ] || [ "$(printf '%s\n' "$oldest" "$want" | sort -V | tail -n 1)" = "$oldest" ]; then continue; fi
     # A pull request that is ready, and has all of main, was tested by an earlier run. The later
     # repositories still test with its crates. When its CI failed, this run tests it again.
-    pull=$(gh api "repos/$owner/$name/pulls?state=open&head=$owner:maintenance/laravel-rust-$newest" --jq '.[0] | select(.draft | not) | .head.sha // empty')
-    [ -z "$pull" ] || finding waiting "upgrade:$name@$newest" "$name: the move to laravel-rust $newest hasn't merged" "Its checks say why, or it changes a file of rules, which needs your approval."
+    pull=$(gh api "repos/$owner/$name/pulls?state=open&head=$owner:maintenance/$crate-$want" --jq '.[0] | select(.draft | not) | .head.sha // empty')
+    [ -z "$pull" ] || finding waiting "upgrade:$name@$want" "$name: the move to $crate $want hasn't merged" "$why"
     tested=false
     ci=''
     if [ -n "$pull" ] && git -C "$clones/$name" merge-base --is-ancestor origin/main "$pull" 2>/dev/null; then
       ci=$(ci_of "$name" "$pull")
       if [ -z "$ci" ]; then tested=true; fi
     fi
-    add "$name" laravel-rust "$newest" "$oldest" "$tested" "$ci"
-  fi
+    add "$name" "$crate" "$want" "$oldest" "$tested" "$ci"
+    break
+  done
   pulls=$(gh api "repos/$owner/$name/pulls?state=open&per_page=100" --jq '.[] | select(.user.login == "renovate[bot]")
     | [.number, .head.sha, .head.ref, (.title | gsub("[^A-Za-z0-9 ._@/-]"; ""))] | @tsv')
   while IFS=$'\t' read -r number head branch title; do
