@@ -2,7 +2,9 @@
 # Writes the shared files into a repository: `scripts/sync sourcery path/to/sourcery`. A repository
 # gets each file of `shared/` that it doesn't own in `repos.json`, with its own name filled in:
 #   {{name}} secret-loader   {{snake}} secret_loader   {{SNAKE}} SECRET_LOADER
-# `.github/shared.sha256` lists the files and their checksums. `scripts/shared-files` checks them.
+# `renovate.json` also gets the names of the shared files, so that Renovate raises their versions only
+# here. `.github/owned` lists the files that the repository owns, and `.github/shared.sha256` the shared
+# ones and their checksums. `scripts/shared-files` checks both.
 set -euo pipefail
 . "$(dirname "$0")/lib"
 
@@ -19,11 +21,17 @@ files=$(cd "$root/shared" && find . -type f | sed 's|^\./||' | sort | grep -vxF 
 # Cargo publishes a folder without a `Cargo.toml` with the crate around it. So the files of the crate
 # `readme/` stay out of a repository that doesn't have that crate.
 [ -f "$into/readme/Cargo.toml" ] || files=$(grep -v '^readme/' <<<"$files")
+mkdir -p "$into/.github"
+cat <<<"$owned" >"$into/.github/owned"
 while read -r file; do
   mkdir -p "$into/$(dirname "$file")"
   cp -p "$root/shared/$file" "$into/$file"
   sed -i "s/{{name}}/$name/g; s/{{snake}}/$snake/g; s/{{SNAKE}}/${snake^^}/g" "$into/$file"
 done <<<"$files"
+files+=$'\n'.github/owned
+if grep -qxF renovate.json <<<"$files"; then
+  jq --arg files "$files" '.ignorePaths = ($files | split("\n"))' "$root/shared/renovate.json" >"$into/renovate.json"
+fi
 
 # A file that was shared, and is neither shared nor owned now, goes.
 while read -r file; do

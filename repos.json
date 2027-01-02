@@ -23,6 +23,7 @@
       "owned": {
         ".cargo/mutants.toml": "its tests need no --no-tests=pass",
         ".config/nextest.toml": "one test needs all the connections of the database",
+        ".github/workflows/evidence.yml": "only its pull requests show the status of Evidence Kit",
         ".github/workflows/mutants.yml": "MariaDB needs snapshot isolation off",
         ".github/workflows/oracle.yml": "runs its own oracle",
         ".github/workflows/release.yml": "publishes six crates, and the contract has a version of its own",

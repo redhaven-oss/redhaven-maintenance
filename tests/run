@@ -67,12 +67,20 @@ rejects "a link" "a link or a submodule" patched "ln -s /etc/passwd src/x.rs"
 
 # --- shared/scripts/shared-files -------------------------------------------------------------------
 into=$temp/secret-loader
-mkdir -p "$into/.github" && "$root/scripts/sync" secret-loader "$into"
+mkdir -p "$into" && git -C "$into" init -q && "$root/scripts/sync" secret-loader "$into"
 accepts "shared files as they came" "$into/scripts/shared-files"
 echo '# mine' >>"$into/scripts/semver"
 rejects "an edited shared file" "Change it in" "$into/scripts/shared-files"
 "$root/scripts/sync" secret-loader "$into"
 accepts "the edited file after a sync" "$into/scripts/shared-files"
+touch "$into/.github/workflows/new.yml"
+rejects "a workflow that is neither shared nor owned" ".github/workflows/new.yml is neither shared nor owned" "$into/scripts/shared-files"
+mv "$into/.github/workflows/"{new,oracle}.yml
+accepts "a workflow that the repository owns" "$into/scripts/shared-files"
+ignored() { jq -r '.ignorePaths[]' "$1/renovate.json" | sort; }
+is "Renovate leaves each shared file alone" "$(ignored "$into")" "$(awk '{ print $2 }' "$into/.github/shared.sha256" | sort)"
+mkdir "$temp/tenantry" && "$root/scripts/sync" tenantry "$temp/tenantry"
+is "but not a workflow that the repository owns" "$(ignored "$temp/tenantry" | grep workflows)" .github/workflows/age.yml
 [ ! -e "$into/readme" ] || fail "A repository without the crate readme/ gets its files, and publishes them."
 mkdir "$into/readme" && touch "$into/readme/Cargo.toml" && "$root/scripts/sync" secret-loader "$into"
 accepts "the example check in a repository with the crate readme/" grep -q ' readme/tests/examples.rs$' "$into/.github/shared.sha256"
@@ -683,6 +691,10 @@ key=demo-pr1@$(jq -r '.items[0].version' "$hub/plan.json")
 is "its tries count" "$(planned 'passed failure' "{\"tries\": {\"$key\": 1}}" | jq '.items[0].tries')" 1
 planned $'passed failure\nsemver failure' '{"tries": {}}' | jq '.items[0] | .version = "a1"' >"$hub/ci.json"
 is "it gets what the jobs of CI said" "$(jq -r .ci "$hub/ci.json")" $'== The job "semver"\nThe files differ.\n##[error]Exit code 1.'
+mkdir -p "$hub/clones/demo/.github" && echo 'sum  rust-toolchain.toml' >"$hub/clones/demo/.github/shared.sha256"
+is "an update of a shared file is no repair" "$(planned 'passed failure' '{"tries": {}}' | jq -r .mode)" canary
+[[ "$(tail -n 1 "$hub/findings")" == *"o/demo#1 changes shared files"*"It changes rust-toolchain.toml."* ]] || fail "Nobody hears that the pull request can't pass."
+rm -r "$hub/clones/demo/.github"
 is "an update that waits for the owner is no repair" "$(planned $'passed success\nage failure' '{"tries": {}}' | jq -r .mode)" canary
 [[ "$(cat "$hub/findings")" == *"o/demo#1 waits for your approval"* ]] || fail "Nobody hears that the pull request waits."
 

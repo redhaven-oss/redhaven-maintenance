@@ -67,6 +67,13 @@ for name in $order; do
       # The tries count for what Renovate changed, not for the commit. A repair and a rebase make new commits.
       theirs=$(git -C "$clones/$name" log -1 --format=%H --author='renovate\[bot\]' "origin/main..$head")
       [ -n "$theirs" ] || continue
+      # No repair can pass here, because a shared file changes only in this repository.
+      copies=$(git -C "$clones/$name" diff --name-only "origin/main...$theirs" | grep -xFf <(awk '{ print $2 }' "$clones/$name/.github/shared.sha256" 2>/dev/null) | paste -sd ' ' || true)
+      if [ -n "$copies" ]; then
+        finding waiting "shared:$name#$number" "$owner/$name#$number changes shared files, so it can't pass" \
+          "It changes $copies. \`ignorePaths\` in the \`renovate.json\` of $name should name them, and \`scripts/sync\` writes that list. If it does, look at why Renovate doesn't follow it."
+        continue
+      fi
       change=$(git -C "$clones/$name" diff "origin/main...$theirs" | git patch-id --stable | cut -c1-12)
       items=$(jq -c --arg repo "$name" --arg version "$change" --argjson number "$number" --arg head "$head" --arg branch "$branch" \
         --arg ci "$(ci_of "$name" "$head")" --arg title "$title" --argjson tries "$(jq --arg key "$name-pr$number@$change" '.tries[$key] // 0' <<<"$state")" \

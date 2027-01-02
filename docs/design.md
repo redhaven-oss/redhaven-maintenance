@@ -101,9 +101,13 @@ Without `ignorePresets`, Renovate skips `examples/`. `"ignorePaths": []` doesn't
 
 ### 5. Shared files
 
-**Decision.** Master copies live in `shared/`. Each repository gets complete files, with its own name filled in, and `.github/shared.sha256`, a checksum of each one. `scripts/check` compares them, with no network and no token. The central run also compares each repository with the master, and opens a pull request, which merges by decision 8.
+**Decision.** Master copies live in `shared/`. Each repository gets complete files, with its own name filled in, and `.github/shared.sha256`, a checksum of each one. It also gets `.github/owned`, the names of the files that it owns. `scripts/check` compares them, with no network and no token. The central run also compares each repository with the master, and opens a pull request, which merges by decision 8.
 
-**The rule for drift.** If copies differ only by the repository's name, the file is shared. Otherwise the repository owns its copy, with a one-line reason in `repos.json`. A script, workflow or tool configuration on neither list is reported.
+**The rule for drift.** If copies differ only by the repository's name, the file is shared. Otherwise the repository owns its copy, with a one-line reason in `repos.json`. A script, workflow or tool configuration on neither list fails `scripts/check` of its repository, and the central run reports it.
+
+**Renovate and the shared files.** Renovate raises the versions in `shared/`, and the central run copies them to each repository. There, `ignorePaths` in `renovate.json` names each shared file, and `scripts/sync` writes that list. An update of Renovate that changes a shared file all the same can't pass and gets no repair, so the status issue names it.
+
+**This changed on 2 January 2027.** Renovate first raised the Actions of the copies too. Those pull requests failed `scripts/shared-files`, and the model tried each one twice for nothing.
 
 | File | Shared by |
 | --- | --- |

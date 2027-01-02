@@ -34,11 +34,8 @@ if [ "$kind" = rust ]; then
   stale=$(diff -rq "$copy" "$into" -x .git -x target -x node_modules | sed -E "s|^Files $copy/(.*) and .*|\1|; s|^Only in $copy/?(.*): |\1/|; s|^Only in $into/?(.*): |\1/|; s|^/||" | sort | paste -sd ' ' || true)
   [ -z "$stale" ] || gap "These shared files differ from the master: $stale. Merge the pull request that this repository opens."
 
-  shared=$(awk '{ print $2 }' "$copy/.github/shared.sha256")
-  while read -r file; do
-    grep -qxF "$file" <<<"$shared"$'\n'.github/shared.sha256$'\n'"$(owned_by "$name")" ||
-      gap "$file is neither shared nor owned. Name it in repos.json of $home, with a reason, or remove it."
-  done < <(git -C "$into" ls-files | grep -E '^(scripts|\.github|\.claude|\.cargo|\.config)/|^[^/]+\.toml$|^renovate\.json$' | grep -vx Cargo.toml)
+  git -C "$copy" init --quiet && git -C "$copy" add --all --force
+  undeclared=$("$copy/scripts/shared-files" 2>&1) || while read -r line; do gap "$line"; done < <(grep -v '^After the change' <<<"$undeclared")
 
   has rust-toolchain.toml '^channel = "[0-9]+\.[0-9]+\.[0-9]+"$' ||
     gap "rust-toolchain.toml needs an exact version of Rust as its channel."
