@@ -308,6 +308,22 @@ is "a repository that doesn't check its limits gets an issue" "$(issues)" "issue
 echo 'scripts/workflow-limits' >>"$into/scripts/check"
 is "one that checks them gets none" "$(issues)" ""
 
+# --- a script that downloads only once ----------------------------------------------------------------
+into=$temp/clones/downloads
+mkdir -p "$into/scripts"
+eval "$(sed -n '/^downloads() {/,/^}/p' "$root/scripts/watch")"
+issues() {
+  : >"$FINDINGS" && printf '%s\n' "$1" >"$into/scripts/a"
+  clones=$temp/clones downloads downloads && jq -r .key "$FINDINGS"
+}
+is "a curl without a retry gets an issue" "$(issues 'curl -sSf "https://example.com/a" | tar -x')" downloads:downloads
+is "so does one on two lines" "$(issues $'curl -sSf -o a \\\n  "https://example.com/a"')" downloads:downloads
+is "and a docker run" "$(issues '  docker run -d redis:7')" downloads:downloads
+is "a curl with a retry gets none" "$(issues $'curl -sSf --retry 3 \\\n  "https://example.com/a"')" ""
+is "nor does a curl to this machine" "$(issues 'curl -sf "http://$address/health"')" ""
+is "nor does a docker create with a retry" "$(issues '  retry docker create redis:7')" ""
+is "nor does a comment" "$(issues '# `docker create` downloads the image.')" ""
+
 # --- shared/.claude/hooks/check-before-stop --------------------------------------------------------
 into=$temp/hook
 mkdir -p "$into/scripts"

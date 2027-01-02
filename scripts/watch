@@ -239,6 +239,21 @@ workflow_limits() {
       "Add the line \`scripts/workflow-limits\` to \`scripts/check\` of $1. Then add what it lists to the workflows."
 }
 
+# A script that downloads once. Then one bad answer of a server fails a job, though our code is right.
+downloads() {
+  local once
+  once=$(cd "$clones/$1" && find scripts -type f -exec perl -0777 -ne '
+    s/\\\n\s*/ /g;
+    for (split /\n/) {
+      next if /^\s*#/;
+      print "- `$ARGV`: `$_`\n" if (/\bcurl\b.*https:\/\/\w/ && !/--retry\b|\bretry curl\b/)
+        || /(?<!\bretry )\bdocker (run|create|pull|build)\b/;
+    }' {} + | sed 's/`  */`/')
+  [ -z "$once" ] ||
+    finding issue "downloads:$1" "$1 has a script that downloads only once" \
+      "One bad answer of a server then fails a job. Give \`curl\` the option \`--retry 3\`. Put \`retry\` of secret-loader's \`scripts/vaults\` before \`docker create\`, \`docker pull\` and \`docker build\`, and use \`docker create\` and \`docker start\` in the place of \`docker run\`."$'\n\n'"$once"
+}
+
 # Code that could move to `shared/`.
 copied() {
   local item files folders
@@ -276,6 +291,7 @@ for name in $(jq -r '.repos[].name' "$config"); do
     examples "$name"
     readme_names "$name"
     workflow_limits "$name"
+    downloads "$name"
     loosenings "$name"
     releases "$name"
     faults "$name"
