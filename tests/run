@@ -530,6 +530,12 @@ rejects "an upgrade that changes a feature" "changes more than the versions" age
 rejects "an upgrade that drops a test" "These tests disappear: first" aged "$bot" "$upgrade; echo >tests/a.rs"
 rejects "an upgrade with a crate of others that is too new" "serde 1.0.201 is from 2024" aged "$bot" OLDEST=2024-01-01T00:00:00Z "$upgrade; sed -i s/1.0.200/1.0.201/ Cargo.lock"
 accepts "Spatie's crates from Renovate" aged 'package spatie-tags 0.1.0 >>Cargo.lock'
+accepts "our own crate in a lock file, from Renovate" aged 'package redhaven-tenant-contract 1.0.1 >>Cargo.lock'
+rejects "that crate, too new" "redhaven-tenant-contract 1.0.1 is from 2026" aged OLDEST=2024-01-01T00:00:00Z 'package redhaven-tenant-contract 1.0.1 >>Cargo.lock'
+rejects "that crate from Git" "not from crates.io" aged 'package redhaven-tenant-contract 1.0.1 git+https://example.com/x >>Cargo.lock'
+rejects "a crate of the repository itself" "needs the owner" aged 'printf "[[package]]\nname = \"redhaven-x\"\nversion = \"1.0.1\"\n" >>Cargo.lock'
+rejects "that crate from someone else" "needs the owner" aged AUTHOR=other 'package redhaven-tenant-contract 1.0.1 >>Cargo.lock'
+rejects "our own crate in a manifest, from Renovate" "redhaven-ranged 0.7 needs the owner" aged 'sed -i "s/^redhaven-ranged = .*/redhaven-ranged = \"0.7\"/" Cargo.toml'
 rejects "Spatie's crates from someone else" "needs the owner" aged AUTHOR=other 'package spatie-tags 0.1.0 >>Cargo.lock'
 accepts "a fix of a known fault, on its first day" aged OLDEST=2024-01-01T00:00:00Z BRANCH=renovate/crate-serde-vulnerability 'sed -i s/1.0.200/1.0.201/ Cargo.lock'
 accepts "a new database server" aged 'sed -i s/:17/:19/ compose.yaml'
